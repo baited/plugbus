@@ -45,6 +45,10 @@ def write_plugin(directory, name, version="1.0.0", extra="", entry=None, deps=No
 
 def write_module(directory, name, body):
     directory.mkdir(parents=True, exist_ok=True)
+    # Drop any previously imported module with this name so a stale module
+    # (from an earlier test sharing the name) is not reused by the loader.
+    for mod in [m for m in list(sys.modules) if m == name or m.startswith(name + ".")]:
+        del sys.modules[mod]
     (directory / f"{name}.py").write_text(textwrap.dedent(body), encoding="utf-8")
     return directory
 
@@ -294,6 +298,79 @@ def test_plugin_registers_function_and_hook(plugins):
     assert manager.call("h", "double", 21) == 42
     assert "double" in manager.get_api("h").function_names()
     assert "on_greet" in manager.get_api("h").hook_names()
+
+
+def test_hook_return_value_single_plugin(plugins):
+    write_module(
+        plugins,
+        "h_ret",
+        """
+        def plugin(api):
+            @api.hook("greet")
+            def greet(name, **kwargs):
+                return f"hi {name}"
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("h_ret")
+    assert manager.get_api("h_ret").run_hook("greet", "bob") == ["hi bob"]
+    assert manager.run_hook("greet", "bob") == ["hi bob"]
+
+
+def test_hook_returns_across_plugins_in_order(plugins):
+    write_module(
+        plugins,
+        "h1",
+        """
+        def plugin(api):
+            @api.hook("greet")
+            def greet(name, **kwargs):
+                return f"one:{name}"
+        """,
+    )
+    write_module(
+        plugins,
+        "h2",
+        """
+        def plugin(api):
+            @api.hook("greet")
+            def greet(name, **kwargs):
+                return f"two:{name}"
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("h1")
+    manager.load("h2")
+    assert manager.run_hook("greet", "x") == ["one:x", "two:x"]
+
+
+def test_hook_skips_none_and_errors(plugins):
+    write_module(
+        plugins,
+        "h_err",
+        """
+        def plugin(api):
+            @api.hook("go")
+            def a(**kwargs):
+                return None
+            @api.hook("go")
+            def boom(**kwargs):
+                raise RuntimeError("nope")
+            @api.hook("go")
+            def c(**kwargs):
+                return 3
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("h_err")
+    assert manager.run_hook("go") == [3]
+
+
+def test_unknown_hook_returns_empty(plugins):
+    write_module(plugins, "h", "def plugin(api):\n    pass\n")
+    manager = make_manager(plugins)
+    manager.load("h")
+    assert manager.run_hook("nope") == []
 
 
 def test_published_events_reach_plugin(plugins):

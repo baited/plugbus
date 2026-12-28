@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol, runtime_checkable
 
 from .events import EventBus
 from .versioning import Version
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -112,8 +115,8 @@ class PluginAPI:
     def hook(self, name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """Register ``func`` as a hook implementation for ``name``.
 
-        A hook is called by the host through ``PluginAPI.run_hook``; the last
-        registered implementation wins unless the host merges them.
+        All implementations for a hook run (in registration order) by
+        :meth:`run_hook`; their return values are collected.
         """
 
         def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -130,6 +133,26 @@ class PluginAPI:
 
     def hook_names(self) -> list[str]:
         return sorted(self._hooks)
+
+    def run_hook(self, name: str, *args: Any, **kwargs: Any) -> list[Any]:
+        """Run every implementation of hook ``name`` and return their results.
+
+        Arguments are forwarded to each implementation. Implementations are
+        invoked in registration order; exceptions are logged and skipped so a
+        single misbehaving hook cannot break the host. Returns the list of
+        non-``None`` return values in call order (empty if no hooks or none
+        returned a value).
+        """
+        results: list[Any] = []
+        for func in self._hooks.get(name, []):
+            try:
+                value = func(*args, **kwargs)
+            except Exception:
+                logger.exception("hook %s implementation %s failed", name, getattr(func, "__qualname__", func))
+                continue
+            if value is not None:
+                results.append(value)
+        return results
 
     # -- functions ------------------------------------------------------
     def function(self, name: str | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:

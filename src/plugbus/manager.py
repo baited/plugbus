@@ -193,6 +193,17 @@ class PluginManager:
         api = self.get_api(plugin)
         return api.get_function(function)(*args, **kwargs)
 
+    def run_hook(self, name: str, *args: Any, **kwargs: Any) -> list[Any]:
+        """Run hook ``name`` across every loaded plugin.
+
+        All implementations run in plugin-registration order and their non-
+        ``None`` return values are collected. See ``PluginAPI.run_hook``.
+        """
+        results: list[Any] = []
+        for loaded in self._loaded.values():
+            results.extend(loaded.api.run_hook(name, *args, **kwargs))
+        return results
+
     # -- internals ------------------------------------------------------
     def _resolve_and_load(self, info: PluginInfo) -> None:
         """Load dependencies (recursively) that are not loaded yet, checking conflicts."""

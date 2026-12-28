@@ -90,10 +90,34 @@ Inside `plugin(api)`:
 | --- | --- |
 | `api.function("name")` / `api.register_function("name", fn)` | expose a callable |
 | `api.hook("name")` (decorator) or `api.add_hook("name", fn)` | register a hook |
+| `api.run_hook("name", *args, **kw)` | run this plugin's hooks, return results |
 | `api.subscribe(event, fn)` / `api.publish(event, *a, **kw)` | use the bus |
-| `api.plugin_name`, `api.plugin_version` | identity |
+| `api.plugin_name`, `api.plugin_version` | identity |`
 
 The module may also define `unload(api)` for cleanup.
+
+### Hooks
+
+Hooks are named extension points. A plugin registers one or more implementations
+with `@api.hook("name")`. The host runs them with `manager.run_hook("name", ...)`,
+which invokes every implementation across all loaded plugins (in registration
+order) and returns the list of non-`None` return values. Returning `None` means
+"no contribution"; exceptions in a hook are logged and skipped so one bad hook
+cannot break the caller. You can also run a single plugin's hooks via
+`manager.get_api("name").run_hook(...)`.
+
+```python
+# plugin
+@api.hook("before_save")
+def validate(obj, **kwargs):
+    if not obj.get("id"):
+        return "missing id"   # surfaced to the caller
+
+# host
+results = manager.run_hook("before_save", {"name": "x"})
+if results:
+    ...  # inspect rejections
+```
 
 ## INI reference
 
