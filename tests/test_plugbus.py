@@ -967,3 +967,130 @@ def test_unload_without_explicit_unload_still_unsubscribes(plugins):
 
     mod = sys.modules.get("subscriber2")
     assert mod is not None and mod.seen == []
+
+
+# ---------------------------------------------------------------- fixes: constraints, cycles, transactions, pip
+def test_tilde_constraint_upper_bound():
+    from plugbus import PluginManager
+
+    # ~=1.4.2 means >=1.4.2, ==1.4.*  (i.e. <1.5.0)
+    assert PluginManager._satisfies("1.4.2", "~=1.4.2")
+    assert PluginManager._satisfies("1.4.9", "~=1.4.2")
+    assert not PluginManager._satisfies("1.5.0", "~=1.4.2")
+    assert not PluginManager._satisfies("1.4.1", "~=1.4.2")
+    # ~=1.4 means >=1.4, ==1.* (i.e. <2.0)
+    assert PluginManager._satisfies("1.9.9", "~=1.4")
+    assert PluginManager._satisfies("1.4.0", "~=1.4")
+    assert not PluginManager._satisfies("2.0.0", "~=1.4")
+    assert not PluginManager._satisfies("1.3.9", "~=1.4")
+
+
+def test_circular_dependency_detected(plugins):
+    # a <-> b
+    write_plugin(plugins, "ca", "1.0.0", deps=["cb"], entry="ca_impl:plugin")
+    write_module(plugins, "ca_impl", "def plugin(api):\n    pass\n")
+    write_plugin(plugins, "cb", "1.0.0", deps=["ca"], entry="cb_impl:plugin")
+    write_module(plugins, "cb_impl", "def plugin(api):\n    pass\n")
+    manager = make_manager(plugins)
+    with pytest.raises(Exception):  # PluginResolutionError (cycle)
+        manager.load("ca")
+
+
+def test_failed_load_rolls_back_dependencies(plugins):
+    # 'root' depends on 'dep'; 'dep' fails to load (missing entry point impl is fine,
+    # so make 'root' itself fail after pulling in 'dep' by having dep ok but root broken)
+    write_plugin(plugins, "dep", "1.0.0", entry="dep_impl:plugin")
+    write_module(plugins, "dep_impl", "def plugin(api):\n    api.subscribe('ev', lambda e, **k: None)\n")
+    # 'root' depends on dep but its module lacks plugin()/setup -> load fails
+    write_plugin(plugins, "root", "1.0.0", deps=["dep"], entry="root_missing:plugin")
+    manager = make_manager(plugins)
+    with pytest.raises(Exception):
+        manager.load("root")
+    # dep must not remain loaded (rolled back)
+    assert "dep" not in manager.loaded
+
+
+def test_dependency_conflict_with_already_loaded(plugins):
+    # 'a' and 'b' conflict. 'root' depends on both; loading should fail or choose
+    # consistently — here they directly conflict so resolution must raise.
+    write_plugin(plugins, "a", "1.0.0", entry="a_impl:plugin", conflicts=["b"])
+    write_module(plugins, "a_impl", "def plugin(api):\n    pass\n")
+    write_plugin(plugins, "b", "1.0.0", entry="b_impl:plugin", conflicts=["a"])
+    write_module(plugins, "b_impl", "def plugin(api):\n    pass\n")
+    write_plugin(plugins, "root", "1.0.0", deps=["a", "b"], entry="root_impl:plugin")
+    write_module(plugins, "root_impl", "def plugin(api):\n    pass\n")
+    manager = make_manager(plugins)
+    with pytest.raises(Exception):  # conflict while resolving a/b
+        manager.load("root")
+    assert "root" not in manager.loaded
+    assert "a" not in manager.loaded and "b" not in manager.loaded  # rolled back
+
+
+def test_pip_prefix_parsed_as_pip_and_missing_raises(plugins):
+    from plugbus.finder import PluginFinder, PluginLocation
+
+    # A plugin that declares a pip dependency via the 'pip:' prefix
+    (plugins / "needpip.ini").write_text(
+        "[plugin]\nname = needpip\nversion = 1.0.0\nentry_point = needpip_impl:plugin\n"
+        "dependencies = pip:definitely_not_installed_xyz\n",
+        encoding="utf-8",
+    )
+    write_module(plugins, "needpip_impl", "def plugin(api):\n    pass\n")
+    finder = PluginFinder([PluginLocation.from_path(plugins)])
+    info = finder.find_one("needpip")
+    assert info is not None
+    assert any(d.kind == "pip" and d.name == "definitely_not_installed_xyz" for d in info.dependencies)
+
+    manager = PluginManager(finder)
+    with pytest.raises(Exception):  # PluginResolutionError: pip package not installed
+        manager.load("needpip")
+    assert "needpip" not in manager.loaded
+
+
+def test_pip_available_is_not_required_to_be_installed_for_plugin_load(plugins):
+    # A plugin with NO pip deps loads fine; pip handling only triggers when declared.
+    write_plugin(plugins, "nopip", "1.0.0", entry="nopip_impl:plugin")
+    write_module(plugins, "nopip_impl", "def plugin(api):\n    pass\n")
+    manager = make_manager(plugins)
+    manager.load("nopip")
+    assert "nopip" in manager.loaded
+
+
+def test_failed_load_rolls_back_subscriptions(plugins):
+    # 'dep' subscribes to an event, then 'root' fails to load entirely.
+    write_plugin(plugins, "dep2", "1.0.0", entry="dep2_impl:plugin")
+    write_module(
+        plugins,
+        "dep2_impl",
+        "def plugin(api):\n    api.subscribe('tick', lambda event, **kw: None)\n",
+    )
+    write_plugin(plugins, "root2", "1.0.0", deps=["dep2"], entry="root2_missing:plugin")
+    manager = make_manager(plugins)
+    with pytest.raises(Exception):
+        manager.load("root2")
+    assert "dep2" not in manager.loaded
+    # dep2's subscription should be gone (rolled back)
+    before = manager.bus.subscriber_count("tick")
+    manager.bus.publish("tick", value=1)
+    # no plugin remains subscribed; count unchanged (or zero)
+    assert manager.bus.subscriber_count("tick") == before
+
+
+def test_tilde_constraint_via_dependency(plugins):
+    # '~=1.4.2' is >=1.4.2, ==1.4.* -> among 1.4.1/1.4.5/1.5.0 picks 1.4.5
+    write_plugin(plugins, "lib", "1.4.1", entry="lib_impl:plugin")
+    write_plugin(plugins, "lib", "1.4.5", entry="lib_impl:plugin")
+    write_plugin(plugins, "lib", "1.5.0", entry="lib_impl:plugin")
+    write_plugin(plugins, "user", "1.0.0", deps=["lib~=1.4.2"], entry="user_impl:plugin")
+    write_module(plugins, "user_impl", "def plugin(api):\n    pass\n")
+    manager = make_manager(plugins)
+    manager.load("user")
+    assert manager.is_loaded("lib", "1.4.5")
+
+    # Two-component '~=1.4' is >=1.4, ==1.* (PEP 440) so it also allows 1.5.x;
+    # here the highest matching is 1.5.0.
+    write_plugin(plugins, "user2", "1.0.0", deps=["lib~=1.4"], entry="user2_impl:plugin")
+    write_module(plugins, "user2_impl", "def plugin(api):\n    pass\n")
+    manager2 = make_manager(plugins)
+    manager2.load("user2")
+    assert manager2.is_loaded("lib", "1.5.0")

@@ -95,12 +95,28 @@ return value passed back). Only loaded plugins can be called.
 ## Dependencies, conflicts, capabilities
 
 - **Dependencies**: declared in the INI `dependencies` (plugin deps, optionally
-  version-constrained) and `pip_dependencies`/`requirements` (pip packages,
-  recorded but not auto-installed). The manager loads plugin dependencies
-  automatically before the dependent plugin. Missing/unsatisfied deps raise
-  `PluginResolutionError` (or skip the plugin in `load_all`).
+  version-constrained) and `pip_dependencies`/`requirements` (pip packages).
+  A `pip:` prefix in `dependencies` is also recognized as a pip dependency. The
+  manager loads plugin dependencies automatically before the dependent plugin.
+  **Python/pip dependencies are not installed automatically.** If a plugin
+  declares a pip dependency that is not available/installed, loading raises
+  `PluginResolutionError` (install it manually). Missing or version-unsatisfied
+  plugin dependencies raise `PluginResolutionError` (or skip the plugin in
+  `load_all`).
+  Dependency cycles are detected and reported as `PluginResolutionError`.
+  When resolving, a dependency version is chosen that satisfies the constraint
+  and does not conflict with already-loaded plugins.
 - **Conflicts**: the INI `conflicts` list names plugins that cannot be loaded
   alongside this one; loading a conflicting plugin raises `PluginConflictError`.
+  This is checked against already-loaded plugins and, when resolving
+  dependencies, a dependency version that would conflict is avoided.
+- **Loading is transactional for `load()`**: if loading a plugin or any of its
+  dependencies fails, the plugins loaded during that call are rolled back (unloaded,
+  unsubscribing from events), so a failed `load()` leaves no partial state.
+  (`load_all()` keeps its skip-and-continue behavior for batches.)
+- **Reloading**: unloading/loading in-process does not clear Python's module cache,
+  so changing plugin code or loading a different version may require an application
+  restart (see note in the README).
 - **Capabilities**: advisory tags (e.g. `network`, `disk`) declared via the INI
   `capabilities` key. Inspect with `api.get_capabilities`,
   `api.has_capability`, `api.plugins_with_capability` (or manager equivalents).
@@ -108,8 +124,6 @@ return value passed back). Only loaded plugins can be called.
 
 ## Loading model
 
-- Loading is transactional per plugin: if a plugin's entry point or registration
-  fails, it is not left loaded.
 - **Unloading unsubscribes the plugin's event handlers.** The manager tracks the
   subscriptions a plugin registers via `api.subscribe(...)` and removes them when
   the plugin is unloaded (even if the plugin has no `unload()`). Its own

@@ -18,7 +18,11 @@ Examples: `1.2.0`, `1.2`, `v1.2.0`, `1.0.0-alpha`, `1.0.0a1`, `1.0.0rc1`,
 - Pre-releases sort before the final release (`rc1 < 1.0.0`).
 - Post-releases sort after (`1.0.0.post1 > 1.0.0`).
 - Dev releases sort before the corresponding release.
-- Invalid strings (e.g. `bogus`) are "invalid": `Version.valid == False`, they
+- The compatible-release operator `~=` follows PEP 440 and includes an upper
+  bound:
+  - `~=X.Y.Z` → `>=X.Y.Z, ==X.Y.*` (e.g. `~=1.4.2` allows `1.4.5`, not `1.5.0`).
+  - `~=X.Y` → `>=X.Y, ==X.*` (e.g. `~=1.4` allows `1.5.0` but not `2.0.0`).
+  Invalid strings (e.g. `bogus`) are "invalid": `Version.valid == False`, they
   sort after valid versions and are not equal to other invalid versions.
 
 ## API

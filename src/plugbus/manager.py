@@ -150,10 +150,31 @@ class PluginManager:
                 f"cannot load {candidate.version} simultaneously"
             )
 
-        if resolve_dependencies:
-            self._resolve_and_load(candidate)
+        if candidate.name in self._loaded:
+            loaded = self._loaded[candidate.name]
+            if loaded.info.version == candidate.version:
+                logger.debug("plugin %s %s already loaded", candidate.name, candidate.version)
+                return loaded
+            raise PluginConflictError(
+                f"Plugin {candidate.name} {loaded.info.version} is already loaded; "
+                f"cannot load {candidate.version} simultaneously"
+            )
 
-        return self._load_one(candidate)
+        # Transactional: if anything below fails, roll back any plugins that were
+        # loaded as part of this call so a failed load leaves no partial state.
+        before = set(self._loaded)
+        try:
+            if resolve_dependencies:
+                self._resolve_and_load(candidate)
+            return self._load_one(candidate)
+        except Exception:
+            for name in list(self._loaded):
+                if name not in before:
+                    try:
+                        self._unload_one(self._loaded[name])
+                    except Exception:  # noqa: BLE001 - best-effort rollback
+                        logger.exception("failed to roll back plugin %s during rollback", name)
+            raise
 
     def load_all(self, *, enabled_only: bool = True) -> list[LoadedPlugin]:
         """Load all known plugins, respecting dependencies and conflicts.
@@ -232,26 +253,96 @@ class PluginManager:
         return results
 
     # -- internals ------------------------------------------------------
-    def _resolve_and_load(self, info: PluginInfo) -> None:
-        """Load dependencies (recursively) that are not loaded yet, checking conflicts."""
+    def _resolve_and_load(
+        self,
+        info: PluginInfo,
+        _resolving: list[str] | None = None,
+    ) -> None:
+        """Load dependencies (recursively) that are not loaded yet, checking conflicts.
+
+        Detects dependency cycles via ``_resolving``. Selects a dependency version
+        that satisfies the constraint and does not conflict with already-loaded
+        plugins. Raises on missing/unsatisfied deps or cycles.
+        """
+        if _resolving is None:
+            _resolving = []
+        if info.name in _resolving:
+            cycle = " -> ".join(_resolving + [info.name])
+            raise PluginResolutionError(f"Circular dependency detected: {cycle}")
+        _resolving = _resolving + [info.name]
+
         self._check_conflicts(info)
         for dep in info.dependencies:
             if dep.kind == "pip":
-                logger.info("pip dependency %s (install manually or via pip)", dep)
+                # Python packages are not installed automatically. A pip dependency
+                # that has not been provided is an error, not a silent skip.
+                if not self._pip_available(dep.name):
+                    raise PluginResolutionError(
+                        f"Plugin {info.name} requires Python package {dep.name!r} "
+                        f"(constraint {dep.version or 'any'}), which is not installed. "
+                        "Install it manually; plugbus does not auto-install pip dependencies."
+                    )
                 continue
             dep_infos = [i for i in self.discovered() if i.name == dep.name]
             if not dep_infos:
                 raise PluginResolutionError(f"Plugin {info.name} depends on missing plugin {dep}")
             if dep.version is not None:
                 matches = [i for i in dep_infos if self._satisfies(i.version, dep.version)]
-                if not matches:
-                    raise PluginResolutionError(f"Plugin {info.name} requires {dep}, but available versions are {[i.version for i in dep_infos]}")
-                dep_info = matches[0]
             else:
-                dep_info = max(dep_infos, key=lambda i: Version(i.version))
-            if dep_info.name not in self._loaded:
-                self._resolve_and_load(dep_info)
-                self._load_one(dep_info)
+                matches = dep_infos
+            if not matches:
+                have = [i.version for i in dep_infos]
+                raise PluginResolutionError(
+                    f"Plugin {info.name} requires {dep}, but available versions are {have}"
+                )
+            # Prefer an already-loaded version if it satisfies; else pick a version
+            # that does not conflict with anything currently loaded.
+            chosen = None
+            for candidate in matches:
+                if candidate.name in self._loaded and candidate.version == self._loaded[candidate.name].info.version:
+                    chosen = candidate
+                    break
+            if chosen is None:
+                for candidate in sorted(matches, key=lambda i: Version(i.version), reverse=True):
+                    if self._would_conflict(candidate.name, exclude={info.name}):
+                        continue
+                    chosen = candidate
+                    break
+            if chosen is None:
+                raise PluginResolutionError(
+                    f"Plugin {info.name} has no version of {dep.name} that satisfies "
+                    f"{dep.version or 'any'} without conflicting with loaded plugins"
+                )
+            if chosen.name not in self._loaded:
+                self._resolve_and_load(chosen, _resolving)
+                self._load_one(chosen)
+
+    def _pip_available(self, package_name: str) -> bool:
+        """Return True if a Python package is importable (installed)."""
+        import importlib.util
+
+        # Package names may use hyphens; import names often use underscores.
+        candidates = [package_name, package_name.replace("-", "_")]
+        for cand in candidates:
+            try:
+                if importlib.util.find_spec(cand) is not None:
+                    return True
+            except (ImportError, ValueError, ModuleNotFoundError):
+                continue
+        return False
+
+    def _would_conflict(self, name: str, exclude: set[str] | None = None) -> bool:
+        """Return True if a plugin ``name`` conflicts with any loaded plugin."""
+        exclude = exclude or set()
+        info = next((i for i in self.discovered() if i.name == name), None)
+        if info is None:
+            return False
+        for other_name in info.conflicts:
+            if other_name in exclude:
+                continue
+            if other_name in self._loaded:
+                return True
+        return False
 
     def _check_conflicts(self, info: PluginInfo) -> None:
         for other_name in info.conflicts:
@@ -273,7 +364,25 @@ class PluginManager:
 
     @staticmethod
     def _satisfies(version: str, constraint: str) -> bool:
-        for op in (">=", "<=", "==", "!=", ">", "<", "~="):
+        constraint = constraint.strip()
+        # Tilde (compatible release): ~=X.Y or ~=X.Y.Z
+        #   ~=X.Y   -> >=X.Y, ==X.*
+        #   ~=X.Y.Z -> >=X.Y.Z, ==X.Y.*
+        if constraint.startswith("~="):
+            wanted = constraint[2:].strip()
+            wparts = [int(p) for p in wanted.split(".") if p.isdigit()]
+            if len(wparts) < 2:
+                return compare_versions(version, wanted) >= 0
+            # release components of the actual version (leading numerics)
+            actual_release = [int(p) for p in Version(version).raw.split("-")[0].split("+")[0].split(".") if p.isdigit()]
+            if compare_versions(version, wanted) < 0:
+                return False
+            if len(wparts) >= 3:
+                prefix = wparts[:2]  # ==X.Y.*
+            else:
+                prefix = wparts[:1]  # ==X.*
+            return actual_release[: len(prefix)] == prefix
+        for op in (">=", "<=", "==", "!=", ">", "<"):
             if op in constraint:
                 wanted = constraint.split(op, 1)[1].strip()
                 actual = Version(version)
@@ -290,8 +399,6 @@ class PluginManager:
                     return compare_versions(version, wanted) > 0
                 if op == "<":
                     return compare_versions(version, wanted) < 0
-                if op == "~=":
-                    return compare_versions(version, wanted) >= 0
         return Version(version) == Version(constraint)
 
     def _load_one(self, info: PluginInfo) -> LoadedPlugin:

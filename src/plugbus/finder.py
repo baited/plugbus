@@ -274,9 +274,22 @@ def _split_multi(value: str | None) -> list[str]:
 
 
 def _parse_dependency(raw: str) -> PluginDependency:
+    raw = raw.strip()
+    # Explicit pip marker: "pip:<name>[<constraint>]" denotes a Python package,
+    # not a plugin. (preferred over the deprecated "pip_dependencies")
+    if raw.lower().startswith("pip:"):
+        rest = raw[4:].strip()
+        if not rest:
+            return PluginDependency(name=raw, kind="pip")
+        # Parse the remainder as a dependency but mark it as a pip package.
+        for op in (">=", "<=", "==", "!=", ">", "<", "~="):
+            if op in rest:
+                name, constraint = rest.split(op, 1)
+                return PluginDependency(name=name.strip(), version=op + constraint.strip(), kind="pip")
+        return PluginDependency(name=rest, kind="pip")
     # Forms: "name", "name>=1.0", "name!=1.2", "pkg==2.0"
     for op in (">=", "<=", "==", "!=", ">", "<", "~="):
         if op in raw:
             name, constraint = raw.split(op, 1)
             return PluginDependency(name=name.strip(), version=op + constraint.strip())
-    return PluginDependency(name=raw.strip())
+    return PluginDependency(name=raw)
