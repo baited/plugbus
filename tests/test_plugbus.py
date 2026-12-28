@@ -920,3 +920,50 @@ def test_resources_binary_ignores_encoding(tmp_path):
         assert read_resource("binmod", "b.bin", binary=True, encoding="utf-8") == b"\xff\xfe\x00binary"
     finally:
         sys.path.remove(str(tmp_path))
+
+
+def test_unload_unsubscribes_plugin_handlers(plugins):
+    write_module(
+        plugins,
+        "subscriber",
+        """
+        seen = []
+        def plugin(api):
+            api.subscribe("tick", lambda event, value: seen.append(value))
+        def unload(api):
+            pass
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("subscriber")
+    import sys
+
+    mod = sys.modules["subscriber"]
+    manager.bus.publish("tick", value=1)
+    assert mod.seen == [1]
+
+    manager.unload("subscriber")
+    # After unloading, the plugin's handler is gone from the bus.
+    manager.bus.publish("tick", value=2)
+    assert mod.seen == [1]  # unchanged
+
+
+def test_unload_without_explicit_unload_still_unsubscribes(plugins):
+    write_module(
+        plugins,
+        "subscriber2",
+        """
+        seen = []
+        def plugin(api):
+            api.subscribe("tick", lambda event, value: seen.append(value))
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("subscriber2")
+    manager.unload("subscriber2")  # no unload() defined
+    manager.bus.publish("tick", value=99)
+    # handler removed despite no unload() hook
+    import sys
+
+    mod = sys.modules.get("subscriber2")
+    assert mod is not None and mod.seen == []

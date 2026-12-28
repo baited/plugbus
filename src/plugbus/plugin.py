@@ -106,6 +106,7 @@ class PluginAPI:
         self._plugin_module = plugin_module
         self._hooks: dict[str, list[Callable[..., Any]]] = {}
         self._functions: dict[str, Callable[..., Any]] = {}
+        self._unsubscribers: list[Callable[[], None]] = []
         self._closed = False
 
     @property
@@ -270,14 +271,29 @@ class PluginAPI:
     def subscribe(self, event: str, handler: Callable[..., Any]) -> Callable[..., Any]:
         if self._closed:
             raise RuntimeError("plugin API is closed")
-        return self._bus.subscribe(event, handler)
+        unsubscribe = self._bus.subscribe(event, handler)
+        # Track it so unloading this plugin can remove the handler from the bus.
+        self._unsubscribers.append(unsubscribe)
+        return unsubscribe
 
     def publish(self, event: str, *args: Any, **kwargs: Any) -> list[Any]:
         return self._bus.publish(event, *args, **kwargs)
 
     # -- lifecycle ------------------------------------------------------
     def close(self) -> None:
-        """Forget hooks/functions/events. Called when the plugin unloads."""
+        """Unsubscribe from the bus and forget hooks/functions. Called on unload.
+
+        Removes any handlers the plugin registered via :meth:`subscribe` so it
+        no longer receives events after unloading. Idempotent.
+        """
+        if self._closed:
+            return
+        unsubscribers, self._unsubscribers = self._unsubscribers, []
+        for unsubscribe in unsubscribers:
+            try:
+                unsubscribe()
+            except Exception:
+                logger.exception("failed to unsubscribe plugin %s", self._plugin_name)
         self._hooks.clear()
         self._functions.clear()
         self._closed = True

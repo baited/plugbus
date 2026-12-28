@@ -84,6 +84,11 @@ Plugins get the bus via the manager (`manager.bus`) or the plugin API
 - `plugin_unloaded` — `plugin`, `version`
 - `plugin_error` — `plugin`, `error` (on load failure)
 
+When a plugin is unloaded, the handlers it registered via `api.subscribe(...)`
+are automatically removed from the bus (the manager tracks them and unsubscribes
+on unload, even if the plugin has no `unload()` hook). The plugin's own
+`unload(api)` runs first if defined.
+
 Example:
 
 ```python

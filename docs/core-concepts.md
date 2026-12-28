@@ -110,6 +110,12 @@ return value passed back). Only loaded plugins can be called.
 
 - Loading is transactional per plugin: if a plugin's entry point or registration
   fails, it is not left loaded.
+- **Unloading unsubscribes the plugin's event handlers.** The manager tracks the
+  subscriptions a plugin registers via `api.subscribe(...)` and removes them when
+  the plugin is unloaded (even if the plugin has no `unload()`). Its own
+  `unload(api)` still runs first if present. Hooks/functions are cleared too, and
+  the API is closed. (Previously handlers could linger on the bus after unload;
+  they are now removed automatically.)
 - `load_all()` skips plugins whose dependencies/conflicts can't be satisfied
   (logged) and continues with the rest, rather than aborting the whole batch.
 - `LoadedPlugin` bundles the `PluginInfo`, the imported module, its `PluginAPI`,
