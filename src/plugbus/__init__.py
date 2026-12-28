@@ -25,7 +25,13 @@ from .manager import (
     PluginResolutionError,
 )
 from .plugin import PluginAPI, PluginDependency, PluginInfo
-from .resources import ResourceNotFoundError, read_resource, resource_path, resources
+from .resources import (
+    PLATFORM_DEFAULT,
+    ResourceNotFoundError,
+    read_resource,
+    resource_path,
+    resources,
+)
 from .typings import (
     EventBusLike,
     LoadedPluginLike,
@@ -58,6 +64,7 @@ __all__ = [
     "PluginResolutionError",
     "Version",
     "ResourceNotFoundError",
+    "PLATFORM_DEFAULT",
     "resources",
     "read_resource",
     "resource_path",

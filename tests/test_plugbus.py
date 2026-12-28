@@ -27,6 +27,7 @@ from plugbus import (
     resource_path,
     resources,
     ResourceNotFoundError,
+    PLATFORM_DEFAULT,
 )
 from plugbus import typings
 
@@ -835,6 +836,9 @@ def test_scaffolder_refuses_nonempty_without_force(tmp_path, capsys):
         assert not (root / "x.py").exists()
     finally:
         sys.path.remove(str(Path(__file__).resolve().parents[1] / "tools"))
+
+
+def test_resources_module_helpers(tmp_path):
     pkg = tmp_path / "resmod"
     pkg.mkdir()
     (pkg / "__init__.py").write_text("", encoding="utf-8")
@@ -853,5 +857,66 @@ def test_scaffolder_refuses_nonempty_without_force(tmp_path, capsys):
 
         with pytest.raises(ResourceNotFoundError):
             read_resource("resmod", "nope.txt")
+    finally:
+        sys.path.remove(str(tmp_path))
+
+
+def test_resources_encoding_default_utf8(tmp_path):
+    pkg = tmp_path / "encmod"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    # UTF-8 with a non-ASCII char that cp1252 would also mangle/reject
+    (pkg / "u8.txt").write_text("café — ok", encoding="utf-8")
+    import sys
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        # default is utf-8
+        assert read_resource("encmod", "u8.txt") == "café — ok"
+        assert read_resource("encmod", "u8.txt", encoding="utf-8") == "café — ok"
+    finally:
+        sys.path.remove(str(tmp_path))
+
+
+def test_resources_encoding_explicit_and_platform_default(tmp_path):
+    pkg = tmp_path / "encmod2"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    # UTF-8 byte sequence for "café"
+    (pkg / "u8.txt").write_bytes("café".encode("utf-8"))
+    # Latin-1 encoded version of the same text
+    (pkg / "latin1.txt").write_bytes("café".encode("latin-1"))
+    import sys
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        # explicit utf-8 decodes the utf-8 file
+        assert read_resource("encmod2", "u8.txt", encoding="utf-8") == "café"
+        # explicit latin-1 decodes the latin-1 file
+        assert read_resource("encmod2", "latin1.txt", encoding="latin-1") == "café"
+        # utf-8 on the latin-1 file should fail (invalid utf-8) -> raises
+        import pytest
+
+        with pytest.raises(Exception):
+            read_resource("encmod2", "latin1.txt", encoding="utf-8")
+        # PLATFORM_DEFAULT works and returns text
+        text = read_resource("encmod2", "u8.txt", encoding=PLATFORM_DEFAULT)
+        assert isinstance(text, str)
+    finally:
+        sys.path.remove(str(tmp_path))
+
+
+def test_resources_binary_ignores_encoding(tmp_path):
+    pkg = tmp_path / "binmod"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "b.bin").write_bytes(b"\xff\xfe\x00binary")
+    import sys
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        assert read_resource("binmod", "b.bin", binary=True) == b"\xff\xfe\x00binary"
+        # binary=True with an encoding still returns bytes (encoding ignored)
+        assert read_resource("binmod", "b.bin", binary=True, encoding="utf-8") == b"\xff\xfe\x00binary"
     finally:
         sys.path.remove(str(tmp_path))

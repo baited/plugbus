@@ -293,14 +293,18 @@ raw = read_resource("greeter", "data", "bin.dat", binary=True)  # bytes
 path = resource_path("greeter", "data", "logo.png")  # str path or None if not a real file
 ```
 
-- `resources(plugin, *parts, manager=None, binary=False)` — open a file-like
-  object (text by default, binary if `binary=True`).
-- `read_resource(plugin, *parts, manager=None, binary=False)` — return contents
-  (`str` or `bytes`).
+- `resources(plugin, *parts, manager=None, binary=False, encoding="utf-8")` — open a
+  file-like object. `binary=True` → binary mode (`encoding` ignored). Otherwise
+  text mode using `encoding`, which defaults to `"utf-8"`. Pass
+  `encoding=PLATFORM_DEFAULT` to use the platform/interpreter default encoding
+  (`locale.getpreferredencoding(False)`) instead.
+- `read_resource(plugin, *parts, manager=None, binary=False, encoding="utf-8")` —
+  return contents (`str` or `bytes`); same `binary`/`encoding` semantics.
 - `resource_path(plugin, *parts, manager=None) -> str | None` — filesystem path
   when available, else `None` (use the file-like API then).
 - `ResourceNotFoundError` (subclass of `ImportError`) when the plugin or resource
   is missing.
+- `PLATFORM_DEFAULT` — sentinel meaning "use the platform default encoding".
 
 `plugin` may be a loaded plugin name, a `PluginInfo`, a `LoadedPlugin`, an
 importable module name string, or an imported module object. Pass `manager=` when
@@ -308,9 +312,10 @@ referring to a loaded plugin by name so the manager's loaded module is used.
 Resources must live inside an importable package/module (loose folder data via
 `PluginInfo.source` is not supported here).
 
-On the plugin API itself, `api.read_resource(*parts, binary=False)` and
-`api.resource(*parts, binary=False)` read resources relative to the **current**
-plugin's package.
+On the plugin API itself, `api.read_resource(*parts, binary=False, encoding="utf-8")`
+and `api.resource(*parts, binary=False, encoding="utf-8")` read resources relative
+to the **current** plugin's package and accept the same `encoding`/`PLATFORM_DEFAULT`
+options.
 
 ### PyInstaller / packaging note
 

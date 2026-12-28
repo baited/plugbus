@@ -29,7 +29,7 @@ from __future__ import annotations
 import importlib
 import importlib.resources as ir
 import os
-from typing import Any
+from typing import Any, Final
 
 from .manager import LoadedPlugin
 from .plugin import PluginInfo
@@ -37,6 +37,26 @@ from .plugin import PluginInfo
 
 class ResourceNotFoundError(ImportError):
     """Raised when a plugin or its resource cannot be found."""
+
+
+class _PlatformDefault:
+    """Sentinel type for the platform default text encoding.
+
+    Pass ``encoding=PLATFORM_DEFAULT`` to open text resources using the
+    interpreter's default (typically ``locale.getpreferredencoding``), rather than
+    UTF-8. It is not a valid encoding name itself.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "PLATFORM_DEFAULT"
+
+    def __bool__(self) -> bool:
+        return False
+
+
+PLATFORM_DEFAULT: Final = _PlatformDefault()
 
 
 def _module_name_from_info(info: PluginInfo) -> str:
@@ -82,28 +102,58 @@ def _traversal(plugin, *parts, manager=None) -> tuple[str, ir.Traversable]:
         ) from exc
 
 
-def resources(plugin, *parts: str, manager: Any | None = None, binary: bool = False):
+def resources(
+    plugin,
+    *parts: str,
+    manager: Any | None = None,
+    binary: bool = False,
+    encoding: str | _PlatformDefault = "utf-8",
+):
     """Open a resource inside a plugin's package and return a file-like object.
 
-    ``binary=False`` (default) opens in text mode; ``binary=True`` opens in binary
-    mode. ``parts`` is the path inside the package (e.g. ``("data", "logo.png")``).
+    ``binary=True`` opens in binary mode (``encoding`` is ignored). Otherwise the
+    file is opened in text mode using ``encoding``:
+      * default ``"utf-8"``,
+      * pass ``encoding=PLATFORM_DEFAULT`` to use the platform/interpreter default
+        (``locale.getpreferredencoding(False)``) instead.
+
+    ``parts`` is the path inside the package (e.g. ``("data", "logo.png")``).
 
     Raises :class:`ResourceNotFoundError` if the plugin module or resource is
     missing. Use ``read_resource`` for a one-shot read.
     """
     _, traversal = _traversal(plugin, *parts, manager=manager)
-    mode = "rb" if binary else "r"
+    if binary:
+        mode = "rb"
+        kwargs: dict[str, Any] = {}
+    else:
+        mode = "r"
+        if isinstance(encoding, _PlatformDefault):
+            kwargs = {}  # let open() use the platform default
+        else:
+            kwargs = {"encoding": encoding}
     try:
-        return traversal.open(mode)
-    except (IsADirectoryError, FileNotFoundError, NotADirectoryError, ValueError) as exc:
+        return traversal.open(mode, **kwargs)
+    except (IsADirectoryError, FileNotFoundError, NotADirectoryError, ValueError, UnicodeError) as exc:
         raise ResourceNotFoundError(
             f"Could not open resource {parts!r}: {exc}"
         ) from exc
 
 
-def read_resource(plugin, *parts: str, manager: Any | None = None, binary: bool = False) -> str | bytes:
-    """Read a resource and return its contents (``str`` for text, ``bytes`` for binary)."""
-    with resources(plugin, *parts, manager=manager, binary=binary) as fh:
+def read_resource(
+    plugin,
+    *parts: str,
+    manager: Any | None = None,
+    binary: bool = False,
+    encoding: str | _PlatformDefault = "utf-8",
+) -> str | bytes:
+    """Read a resource and return its contents (``str`` for text, ``bytes`` for binary).
+
+    See ``resources()`` for the ``binary``/``encoding`` semantics. By default text
+    is decoded as UTF-8; pass ``encoding=PLATFORM_DEFAULT`` to use the platform
+    default encoding instead.
+    """
+    with resources(plugin, *parts, manager=manager, binary=binary, encoding=encoding) as fh:
         return fh.read()
 
 
@@ -134,6 +184,7 @@ def resource_path(plugin, *parts: str, manager: Any | None = None) -> str | None
 
 __all__ = [
     "ResourceNotFoundError",
+    "PLATFORM_DEFAULT",
     "resources",
     "read_resource",
     "resource_path",
