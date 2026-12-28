@@ -241,8 +241,6 @@ pip install "git+https://github.com/baited/plugbus.git@v0.1.0"
 
 With uv: `uv add "git+https://github.com/baited/plugbus.git"`.
 
-(PyPI availability is not yet decided; no PyPI install instructions are provided.)
-
 ## License
 
 MIT — see [LICENSE](LICENSE). You may use, modify, and redistribute the code

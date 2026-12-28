@@ -16,8 +16,6 @@ With uv:
 uv add "git+https://github.com/baited/plugbus.git"
 ```
 
-(PyPI availability is not yet decided; no PyPI install instructions are provided.)
-
 Requires Python 3.12+. There are no runtime dependencies.
 
 ## Your first plugin
