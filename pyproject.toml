@@ -5,7 +5,7 @@ description = "A lightweight, runtime plugin system with versioning, events, hoo
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
-license = "MIT"
+license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [
     { name = "Gary", email = "baited@gmail.com" }
@@ -32,9 +32,11 @@ include = [
     "/src/plugbus",
     "/examples",
     "/tools",
+    "/docs",
     "/tests",
     "/README.md",
     "/LICENSE",
+    "/NOTICE",
     "/pyproject.toml",
 ]
 

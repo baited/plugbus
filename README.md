@@ -4,6 +4,8 @@ A lightweight, dependency-free plugin system for Python 3.12+ with runtime
 loading/unloading, versioned plugins, an event pub/sub bus, hooks, and a
 plugin-to-plugin function API.
 
+> Full documentation (usage + complete API reference) lives in [`docs/`](docs/README.md).
+
 ## Features
 
 - **Plugin finder** — discovers plugins across multiple directories and importable
@@ -244,6 +246,4 @@ With uv: `uv add "git+https://github.com/baited/plugbus.git"` or `uv add plugbus
 ## License
 
 MIT — see [LICENSE](LICENSE). You may use, modify, and redistribute the code
-freely. Note that a published release stays under its original license; if you
-wish to license future releases differently, do so for new versions only
-(prior versions remain under the license they were distributed with).
+freely.

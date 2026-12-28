@@ -1,0 +1,116 @@
+# Core concepts
+
+## Locations and discovery
+
+A `PluginFinder` is configured with zero or more `PluginLocation`s:
+
+- `PluginLocation.from_path(path)` — a directory scanned for plugin INI files and
+  plugin packages/modules.
+- `PluginLocation.from_module("mod.name")` — an importable Python module/package.
+
+Discovery reads INI metadata (`plugin.ini`, `<name>.ini`, or
+`<name>-<version>.ini`) or, when no INI exists, falls back to a default entry
+point derived from the module/package name.
+
+A plugin entry can be:
+
+- a single module (`greet.py` with `plugin(api)`), or
+- a package (`greet/__init__.py` with `plugin(api)`), or
+- described explicitly by an INI with an `entry_point = module:callable`.
+
+### Multiple versions, one loaded
+
+Several versions of the same plugin may be available. Only one version of a given
+plugin name can be loaded at a time:
+
+- `manager.load("x")` loads the **highest** version.
+- `manager.load("x", "1.2.0")` loads that specific version (raises if absent).
+- `manager.load_all()` loads the highest version of each plugin name.
+- Loading a different version while one is loaded raises `PluginConflictError`;
+  unload first.
+
+See [Versioning](versioning.md) for comparison rules.
+
+## Plugin metadata (`PluginInfo`)
+
+Discovery returns `PluginInfo` records with:
+
+- `name`, `version`, `description`, `author`
+- `entry_point` (`module:callable`)
+- `dependencies` (`list[PluginDependency]`)
+- `conflicts` (list of plugin names)
+- `capabilities` (list of tags, e.g. `network`, `disk`)
+- `ini_path`, `source` (where it was found)
+- `enabled_by_default` (whether `load_all` picks it up)
+
+`PluginDependency` has `name`, `version` (a constraint like `>=1.2`), `kind`
+(`"plugin"` or `"pip"`), and `optional`.
+
+## The plugin API (`PluginAPI`)
+
+While a plugin loads, the manager calls its entry point with a `PluginAPI`
+(instance passed as `api`). Plugins use it to:
+
+- register functions: `@api.function("name")` / `api.register_function(...)`
+- register hooks: `@api.hook("name")` / `api.add_hook(...)`
+- publish/subscribe: `api.publish(...)` / `api.subscribe(...)`
+- call other plugins: `api.call(plugin, function, *args, **kwargs)`
+- inspect the ecosystem: `api.get_info`, `api.get_loaded_info`, `api.is_loaded`,
+  `api.loaded_plugins`, `api.available_plugins`, `api.get_capabilities`,
+  `api.has_capability`, `api.plugins_with_capability`
+- run hooks: `api.run_hook(name, ...)` (this plugin's hooks)
+
+The plugin module may also define `unload(api)` for cleanup.
+
+## Events (pub/sub)
+
+`manager.bus` (an `EventBus`) is a synchronous, thread-safe pub/sub channel:
+
+- `bus.subscribe(event, handler)` / `bus.subscribe_all(handler)`; handlers get
+  `(event, *args, **kwargs)`.
+- `bus.publish(event, *args, **kwargs)` runs handlers inline (blocking, in the
+  caller's thread) and returns a list of non-`None` results.
+- Async handlers are supported (run per-event). Handler exceptions are logged and
+  skipped so they don't abort the event.
+- Events are **exact-name** matching (no parent/child or wildcards).
+
+See [Events](events.md).
+
+## Hooks
+
+Hooks are named, explicit extension points. A plugin registers one or more
+implementations with `@api.hook("name")`. The host runs them with
+`manager.run_hook(name, ...)` (all loaded plugins) or `api.run_hook(name, ...)`
+(one plugin). Implementations run in registration order; non-`None` return values
+are collected. Exceptions are logged and skipped. Hooks are not automatically
+invoked — someone must call `run_hook`.
+
+## Functions
+
+Functions are plain callables a plugin exposes. The host calls them via
+`manager.call(plugin, function, *args, **kwargs)`. A plugin can call another
+plugin's functions through `api.call(...)` (positional/keyword args forwarded,
+return value passed back). Only loaded plugins can be called.
+
+## Dependencies, conflicts, capabilities
+
+- **Dependencies**: declared in the INI `dependencies` (plugin deps, optionally
+  version-constrained) and `pip_dependencies`/`requirements` (pip packages,
+  recorded but not auto-installed). The manager loads plugin dependencies
+  automatically before the dependent plugin. Missing/unsatisfied deps raise
+  `PluginResolutionError` (or skip the plugin in `load_all`).
+- **Conflicts**: the INI `conflicts` list names plugins that cannot be loaded
+  alongside this one; loading a conflicting plugin raises `PluginConflictError`.
+- **Capabilities**: advisory tags (e.g. `network`, `disk`) declared via the INI
+  `capabilities` key. Inspect with `api.get_capabilities`,
+  `api.has_capability`, `api.plugins_with_capability` (or manager equivalents).
+  plugbus does not enforce them; use them to make load/allow decisions.
+
+## Loading model
+
+- Loading is transactional per plugin: if a plugin's entry point or registration
+  fails, it is not left loaded.
+- `load_all()` skips plugins whose dependencies/conflicts can't be satisfied
+  (logged) and continues with the rest, rather than aborting the whole batch.
+- `LoadedPlugin` bundles the `PluginInfo`, the imported module, its `PluginAPI`,
+  and an optional `unload` callable. Access via `manager.loaded[name]`.
