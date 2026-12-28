@@ -381,6 +381,53 @@ def test_api_inspect_other_plugins(plugins):
     assert "target" in manager.call("inspector", "loaded_list")
 
 
+def test_capabilities_declared_and_inspected(plugins):
+    (plugins / "net.ini").write_text(
+        "[plugin]\nname = net\nversion = 1.0.0\nentry_point = net_mod:plugin\ncapabilities = network, disk\n",
+        encoding="utf-8",
+    )
+    write_module(plugins, "net_mod", "def plugin(api): pass")
+    (plugins / "plain.ini").write_text(
+        "[plugin]\nname = plain\nversion = 1.0.0\nentry_point = plain_mod:plugin\n",
+        encoding="utf-8",
+    )
+    write_module(plugins, "plain_mod", "def plugin(api): pass")
+    write_module(
+        plugins,
+        "inspector2",
+        """
+        def plugin(api):
+            @api.function("caps")
+            def caps(name):
+                return api.get_capabilities(name)
+
+            @api.function("has")
+            def has(name, cap):
+                return api.has_capability(name, cap)
+
+            @api.function("with_cap")
+            def with_cap(cap):
+                return api.plugins_with_capability(cap)
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("inspector2")
+    assert manager.call("inspector2", "caps", "net") == ["network", "disk"]
+    assert manager.call("inspector2", "caps", "plain") == []
+    assert manager.call("inspector2", "has", "net", "network") is True
+    assert manager.call("inspector2", "has", "net", "filesystem") is False
+    assert manager.call("inspector2", "with_cap", "network") == ["net"]
+
+
+def test_capabilities_host_level(plugins):
+    write_plugin(plugins, "net2", "1.0.0", entry="net2_mod:plugin", extra="capabilities = network, db\n")
+    write_module(plugins, "net2_mod", "def plugin(api): pass")
+    manager = make_manager(plugins)
+    assert manager.get_capabilities("net2") == ["network", "db"]
+    assert manager.plugins_with_capability("db") == ["net2"]
+    assert manager.get_capabilities("nope") == []
+
+
 def test_events_pubsub(plugins):
     manager = make_manager(plugins)
     seen = []

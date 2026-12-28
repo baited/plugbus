@@ -43,6 +43,7 @@ class PluginInfo:
     entry_point: str | None = None  # module[:attr] or package import path
     dependencies: list[PluginDependency] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
+    capabilities: list[str] = field(default_factory=list)  # e.g. "disk", "network"
     ini_path: str | None = None
     source: str | None = None  # location the plugin was found in
     enabled_by_default: bool = True
@@ -186,6 +187,25 @@ class PluginAPI:
             raise RuntimeError("plugin API has no manager bound; cannot inspect plugins")
         loaded = self._manager.loaded.get(plugin)
         return loaded.info if loaded else None
+
+    def get_capabilities(self, plugin: str) -> list[str]:
+        """Return the capability tags a discovered plugin declares (e.g. ``disk``, ``network``).
+
+        Empty list if the plugin declares none or is unknown.
+        """
+        info = self.get_info(plugin)
+        return list(info.capabilities) if info else []
+
+    def has_capability(self, plugin: str, capability: str) -> bool:
+        """Return ``True`` if the discovered plugin declares ``capability``."""
+        return capability.strip().lower() in self.get_capabilities(plugin)
+
+    def plugins_with_capability(self, capability: str) -> list[str]:
+        """Names of all discovered plugins declaring ``capability``."""
+        cap = capability.strip().lower()
+        return sorted(
+            info.name for info in self.available_plugins() if cap in info.capabilities
+        )
 
     def is_loaded(self, plugin: str) -> bool:
         """Return ``True`` if a plugin with that name is currently loaded."""

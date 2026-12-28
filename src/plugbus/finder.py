@@ -246,6 +246,7 @@ class PluginFinder:
             dependencies.append(PluginDependency(name=raw, kind="pip"))
 
         conflicts = [c.strip() for c in _split_multi(section.get("conflicts", "")) if c.strip()]
+        capabilities = [c.strip().lower() for c in _split_multi(section.get("capabilities", "")) if c.strip()]
 
         enabled = _parse_bool(section.get("enabled", "true"), default=True)
 
@@ -257,6 +258,7 @@ class PluginFinder:
             entry_point=entry_point,
             dependencies=dependencies,
             conflicts=conflicts,
+            capabilities=capabilities,
             ini_path=str(path),
             source=source or str(path.parent),
             enabled_by_default=enabled,

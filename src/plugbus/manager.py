@@ -110,6 +110,16 @@ class PluginManager:
             return info
         return None
 
+    def get_capabilities(self, name: str) -> list[str]:
+        """Capabilities a discovered plugin declares (empty if unknown/none)."""
+        info = self.find_one(name)
+        return list(info.capabilities) if info else []
+
+    def plugins_with_capability(self, capability: str) -> list[str]:
+        """Names of all discovered plugins declaring ``capability``."""
+        cap = capability.strip().lower()
+        return sorted(i.name for i in self.available() if cap in i.capabilities)
+
     # -- loading --------------------------------------------------------
     def load(
         self,

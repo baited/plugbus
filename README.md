@@ -96,9 +96,29 @@ Inside `plugin(api)`:
 | `api.is_loaded(plugin)` | whether a plugin with that name is loaded |
 | `api.loaded_plugins()` | sorted names of loaded plugins |
 | `api.available_plugins()` | metadata for every discovered plugin |
+| `api.get_capabilities(plugin)` | capability tags a plugin declares (`[]` if none/unknown) |
+| `api.has_capability(plugin, cap)` | whether a plugin declares `cap` |
+| `api.plugins_with_capability(cap)` | names of all discovered plugins declaring `cap` |
 | `api.run_hook("name", *args, **kw)` | run this plugin's hooks, return results |
 | `api.subscribe(event, fn)` / `api.publish(event, *a, **kw)` | use the bus |
-| `api.plugin_name`, `api.plugin_version` | identity |`
+| `api.plugin_name`, `api.plugin_version` | identity |
+
+### Capabilities
+
+Plugins can declare capability tags in their INI (`capabilities = network, disk`).
+These describe what a plugin can do (e.g. disk, network, db access) so hosts and
+other plugins can inspect and reason about capabilities without loading or calling
+them. Discovery is metadata-only:
+
+```python
+api.get_capabilities("net")        # ["network", "disk"]
+api.has_capability("net", "disk")  # True
+api.plugins_with_capability("network")  # ["net", ...]
+```
+
+Host-side equivalents: `manager.get_capabilities(name)` and
+`manager.plugins_with_capability(cap)`. Capabilities are advisory tags — plugbus
+does not enforce them; use them to decide what to load/allow.
 
 ### Calling other plugins
 
@@ -158,6 +178,7 @@ author = ...
 entry_point = pkg.module:plugin   ; module:callable (defaults to <name>:plugin)
 dependencies = lib>=1.0, other    ; comma/newline separated; prefix pip: or use pip_dependencies
 conflicts = a, b
+capabilities = network, disk   ; optional tags for capability discovery
 enabled = true           ; whether load_all() picks it up
 ```
 
