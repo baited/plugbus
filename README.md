@@ -90,9 +90,32 @@ Inside `plugin(api)`:
 | --- | --- |
 | `api.function("name")` / `api.register_function("name", fn)` | expose a callable |
 | `api.hook("name")` (decorator) or `api.add_hook("name", fn)` | register a hook |
+| `api.call(plugin, function, *args, **kw)` | call another plugin's function, forwarding args and returning its value |
 | `api.run_hook("name", *args, **kw)` | run this plugin's hooks, return results |
 | `api.subscribe(event, fn)` / `api.publish(event, *a, **kw)` | use the bus |
 | `api.plugin_name`, `api.plugin_version` | identity |`
+
+### Calling other plugins
+
+A plugin can call a function registered by another plugin via `api.call`. It
+forwards positional and keyword arguments unchanged and returns the target's
+return value. The target must be loaded (dependencies are loaded automatically):
+
+```python
+# lib plugin exposes api.function("add", ...)
+def plugin(api):
+    @api.function("add")
+    def add(a, b, scale=1):
+        return (a + b) * scale
+
+# dependent plugin
+def plugin(api):
+    @api.function("compute")
+    def compute(x, y, factor):
+        return api.call("lib", "add", x, y, scale=factor)  # -> (x+y)*factor
+```
+
+Raises `PluginNotFoundError` if the target plugin/function isn't available.
 
 The module may also define `unload(api)` for cleanup.
 

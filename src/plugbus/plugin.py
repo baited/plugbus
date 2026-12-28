@@ -95,10 +95,12 @@ class PluginAPI:
         *,
         plugin_name: str,
         plugin_version: str,
+        manager: Any | None = None,
     ) -> None:
         self._bus = bus
         self._plugin_name = plugin_name
         self._plugin_version = plugin_version
+        self._manager = manager
         self._hooks: dict[str, list[Callable[..., Any]]] = {}
         self._functions: dict[str, Callable[..., Any]] = {}
         self._closed = False
@@ -153,6 +155,18 @@ class PluginAPI:
             if value is not None:
                 results.append(value)
         return results
+
+    # -- cross-plugin functions -----------------------------------------
+    def call(self, plugin: str, function: str, *args: Any, **kwargs: Any) -> Any:
+        """Call a function registered by another (or this) plugin.
+
+        Forwards positional and keyword arguments unchanged and returns the
+        target function's return value. Raises ``PluginNotFoundError`` if the
+        target plugin is not loaded (or has no such function).
+        """
+        if self._manager is None:
+            raise RuntimeError("plugin API has no manager bound; cannot call other plugins")
+        return self._manager.call(plugin, function, *args, **kwargs)
 
     # -- functions ------------------------------------------------------
     def function(self, name: str | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:

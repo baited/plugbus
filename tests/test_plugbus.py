@@ -226,6 +226,59 @@ def test_dependency_loaded_automatically(plugins):
     assert manager.call("user", "use_lib", 1) == "ok"
 
 
+def test_api_call_cross_plugin_positional_and_kwargs(plugins):
+    write_plugin(plugins, "calc", "1.0.0")
+    write_module(
+        plugins,
+        "calc",
+        """
+        def plugin(api):
+            @api.function("add")
+            def add(a, b, scale=1):
+                return (a + b) * scale
+        """,
+    )
+    write_plugin(
+        plugins,
+        "user",
+        deps=["calc>=1.0.0"],
+        entry="user_call:plugin",
+    )
+    write_module(
+        plugins,
+        "user_call",
+        """
+        def plugin(api):
+            @api.function("via_lib")
+            def via_lib(x, y, factor):
+                # api.call forwards positional + keyword args and returns the value
+                return api.call("calc", "add", x, y, scale=factor)
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("user")
+    assert manager.call("user", "via_lib", 2, 3, 4) == 20  # (2+3)*4
+
+
+def test_api_call_unloaded_plugin_raises(plugins):
+    write_module(
+        plugins,
+        "caller2",
+        """
+        def plugin(api):
+            @api.function("boom")
+            def boom():
+                return api.call("missing", "fn")
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("caller2")
+    import plugbus
+
+    with pytest.raises(plugbus.PluginNotFoundError):
+        manager.call("caller2", "boom")
+
+
 def test_missing_dependency(plugins):
     write_plugin(plugins, "user", deps=["ghost>=1.0"], entry="u:plugin")
     write_module(plugins, "u", "def plugin(api): pass")

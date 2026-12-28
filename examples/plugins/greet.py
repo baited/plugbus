@@ -8,7 +8,9 @@ def plugin(api):
 
     @api.function("greet")
     def greet(name: str) -> str:
-        return f"Hello, {name}!"
+        # Demonstrates calling another plugin's function (dependency: clock)
+        timestamp = api.call("clock", "now")
+        return f"Hello, {name}! (at {timestamp})"
 
     @api.hook("before_greet")
     def _log_before_greet(name: str, **kwargs):

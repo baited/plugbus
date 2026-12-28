@@ -271,7 +271,12 @@ class PluginManager:
         logger.info("loading plugin %s %s from %s", info.name, info.version, info.source)
         try:
             module = self._import_plugin(info)
-            api = PluginAPI(self.bus, plugin_name=info.name, plugin_version=info.version)
+            api = PluginAPI(
+                self.bus,
+                plugin_name=info.name,
+                plugin_version=info.version,
+                manager=self,
+            )
             setup = getattr(module, "plugin", None)
             if setup is None:
                 setup = getattr(module, "setup", None)
