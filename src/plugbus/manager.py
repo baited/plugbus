@@ -1,0 +1,323 @@
+"""Runtime plugin management: discovery, loading, unloading, dependencies.
+
+The :class:`PluginManager` owns an :class:`~plugbus.events.EventBus`, resolves
+dependencies before loading, enforces version conflicts, and keeps a registry
+of loaded plugins. Loading a single plugin is transactional: if it fails, it
+is not left loaded. ``load_all`` skips plugins whose dependencies cannot be
+satisfied rather than aborting the whole batch.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import logging
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from .events import EventBus
+from .finder import PluginFinder
+from .plugin import PLUGIN_ERROR, PLUGIN_LOADED, PLUGIN_UNLOADED, PluginAPI, PluginInfo
+from .versioning import Version, compare_versions
+
+logger = logging.getLogger(__name__)
+
+
+class PluginError(Exception):
+    """Base class for plugin manager errors."""
+
+
+class PluginNotFoundError(PluginError):
+    pass
+
+
+class PluginLoadError(PluginError):
+    pass
+
+
+class PluginConflictError(PluginError):
+    pass
+
+
+class PluginResolutionError(PluginError):
+    pass
+
+
+@dataclass
+class LoadedPlugin:
+    info: PluginInfo
+    module: Any
+    api: PluginAPI
+    unload: Callable[[], None] | None = None
+
+
+def _resolve_entry_point(entry_point: str) -> Callable[..., Any]:
+    """Resolve ``module[:attr]`` to a callable (default attr ``plugin``)."""
+    module_name, _, attr = entry_point.partition(":")
+    module = importlib.import_module(module_name)
+    if not attr:
+        attr = "plugin"
+    func = getattr(module, attr, None)
+    if func is None:
+        # Fall back to a ``setup(api)`` convention.
+        setup = getattr(module, "setup", None)
+        if setup is not None:
+            return setup
+        raise AttributeError(f"{module_name!r} has no attribute {attr!r}")
+    return func
+
+
+class PluginManager:
+    """Discover, load and unload plugins at runtime."""
+
+    def __init__(
+        self,
+        finder: PluginFinder | None = None,
+        *,
+        bus: EventBus | None = None,
+        auto_load: bool = False,
+    ) -> None:
+        self.finder = finder or PluginFinder()
+        self.bus = bus or EventBus()
+        self._loaded: dict[str, LoadedPlugin] = {}
+        self._auto_load = auto_load
+
+    # -- discovery ------------------------------------------------------
+    @property
+    def loaded(self) -> dict[str, LoadedPlugin]:
+        """Map plugin name -> :class:`LoadedPlugin`."""
+        return dict(self._loaded)
+
+    def discovered(self) -> list[PluginInfo]:
+        return self.finder.find()
+
+    def available(self, name: str | None = None) -> list[PluginInfo]:
+        infos = self.discovered()
+        if name is not None:
+            infos = [i for i in infos if i.name == name]
+        return sorted(infos, key=lambda i: (i.name, Version(i.version).raw))
+
+    def versions(self, name: str) -> list[str]:
+        return sorted({i.version for i in self.discovered() if i.name == name}, key=Version)
+
+    # -- loading --------------------------------------------------------
+    def load(
+        self,
+        name: str,
+        version: str | None = None,
+        *,
+        resolve_dependencies: bool = True,
+    ) -> LoadedPlugin:
+        """Load a plugin (and its dependencies) by name, optionally pinned."""
+        candidates = self.available(name)
+        if not candidates:
+            raise PluginNotFoundError(f"Plugin {name!r} not found; available: {[i.name for i in self.discovered()]}")
+        if version is not None:
+            match = [c for c in candidates if c.version == version]
+            if not match:
+                raise PluginNotFoundError(f"Plugin {name!r} version {version!r} not found; have {[c.version for c in candidates]}")
+            candidate = match[0]
+        else:
+            candidate = max(candidates, key=lambda i: Version(i.version))
+
+        if candidate.name in self._loaded:
+            loaded = self._loaded[candidate.name]
+            if loaded.info.version == candidate.version:
+                logger.debug("plugin %s %s already loaded", candidate.name, candidate.version)
+                return loaded
+            raise PluginConflictError(
+                f"Plugin {candidate.name} {loaded.info.version} is already loaded; "
+                f"cannot load {candidate.version} simultaneously"
+            )
+
+        if resolve_dependencies:
+            self._resolve_and_load(candidate)
+
+        return self._load_one(candidate)
+
+    def load_all(self, *, enabled_only: bool = True) -> list[LoadedPlugin]:
+        """Load all known plugins, respecting dependencies and conflicts.
+
+        Plugins whose dependencies/conflicts cannot be satisfied are skipped.
+        """
+        candidates = [i for i in self.discovered() if not enabled_only or i.enabled_by_default]
+        loaded: list[LoadedPlugin] = []
+        skipped: list[str] = []
+        for info in sorted(candidates, key=lambda i: (i.name, Version(i.version).raw)):
+            if info.name in self._loaded:
+                continue
+            if not self._deps_satisfied(info):
+                # Try to pull in missing dependencies (they may be discovered
+                # but not yet loaded); re-check after resolving.
+                try:
+                    self._resolve_and_load(info)
+                except PluginError:
+                    skipped.append(f"{info.name} {info.version}")
+                    continue
+            try:
+                loaded.append(self._load_one(info))
+            except PluginError as exc:
+                skipped.append(f"{info.name} {info.version}: {exc}")
+        for item in skipped:
+            logger.warning("skipping plugin: %s", item)
+        return loaded
+
+    def unload(self, name: str, *, version: str | None = None) -> None:
+        """Unload a plugin by name (optionally a specific version)."""
+        loaded = self._loaded.get(name)
+        if loaded is None:
+            raise PluginNotFoundError(f"Plugin {name!r} is not loaded")
+        if version is not None and loaded.info.version != version:
+            raise PluginNotFoundError(f"Plugin {name!r} {version} is not loaded (loaded {loaded.info.version})")
+        self._unload_one(loaded)
+
+    def unload_all(self) -> None:
+        for name in list(self._loaded):
+            self._unload_one(self._loaded[name])
+
+    def is_loaded(self, name: str, version: str | None = None) -> bool:
+        loaded = self._loaded.get(name)
+        if loaded is None:
+            return False
+        return version is None or loaded.info.version == version
+
+    def get_api(self, name: str) -> PluginAPI:
+        if name not in self._loaded:
+            raise PluginNotFoundError(f"Plugin {name!r} is not loaded")
+        return self._loaded[name].api
+
+    def call(self, plugin: str, function: str, *args: Any, **kwargs: Any) -> Any:
+        """Call a function registered by a plugin."""
+        api = self.get_api(plugin)
+        return api.get_function(function)(*args, **kwargs)
+
+    # -- internals ------------------------------------------------------
+    def _resolve_and_load(self, info: PluginInfo) -> None:
+        """Load dependencies (recursively) that are not loaded yet, checking conflicts."""
+        self._check_conflicts(info)
+        for dep in info.dependencies:
+            if dep.kind == "pip":
+                logger.info("pip dependency %s (install manually or via pip)", dep)
+                continue
+            dep_infos = [i for i in self.discovered() if i.name == dep.name]
+            if not dep_infos:
+                raise PluginResolutionError(f"Plugin {info.name} depends on missing plugin {dep}")
+            if dep.version is not None:
+                matches = [i for i in dep_infos if self._satisfies(i.version, dep.version)]
+                if not matches:
+                    raise PluginResolutionError(f"Plugin {info.name} requires {dep}, but available versions are {[i.version for i in dep_infos]}")
+                dep_info = matches[0]
+            else:
+                dep_info = max(dep_infos, key=lambda i: Version(i.version))
+            if dep_info.name not in self._loaded:
+                self._resolve_and_load(dep_info)
+                self._load_one(dep_info)
+
+    def _check_conflicts(self, info: PluginInfo) -> None:
+        for other_name in info.conflicts:
+            if other_name in self._loaded:
+                raise PluginConflictError(
+                    f"Plugin {info.name} {info.version} conflicts with loaded plugin {other_name} "
+                    f"{self._loaded[other_name].info.version}"
+                )
+
+    def _deps_satisfied(self, info: PluginInfo) -> bool:
+        for dep in info.dependencies:
+            if dep.kind == "pip":
+                continue
+            if dep.name not in self._loaded:
+                return False
+            if dep.version is not None and not self._satisfies(self._loaded[dep.name].info.version, dep.version):
+                return False
+        return True
+
+    @staticmethod
+    def _satisfies(version: str, constraint: str) -> bool:
+        for op in (">=", "<=", "==", "!=", ">", "<", "~="):
+            if op in constraint:
+                wanted = constraint.split(op, 1)[1].strip()
+                actual = Version(version)
+                target = Version(wanted)
+                if op == "==":
+                    return actual == target
+                if op == "!=":
+                    return actual != target
+                if op == ">=":
+                    return compare_versions(version, wanted) >= 0
+                if op == "<=":
+                    return compare_versions(version, wanted) <= 0
+                if op == ">":
+                    return compare_versions(version, wanted) > 0
+                if op == "<":
+                    return compare_versions(version, wanted) < 0
+                if op == "~=":
+                    return compare_versions(version, wanted) >= 0
+        return Version(version) == Version(constraint)
+
+    def _load_one(self, info: PluginInfo) -> LoadedPlugin:
+        logger.info("loading plugin %s %s from %s", info.name, info.version, info.source)
+        try:
+            module = self._import_plugin(info)
+            api = PluginAPI(self.bus, plugin_name=info.name, plugin_version=info.version)
+            setup = getattr(module, "plugin", None)
+            if setup is None:
+                setup = getattr(module, "setup", None)
+            if setup is None:
+                raise PluginLoadError(f"Plugin {info.name} has no 'plugin'/'setup' entry point")
+            setup(api)
+            loaded = LoadedPlugin(info=info, module=module, api=api)
+            self._loaded[info.name] = loaded
+            self.bus.publish(PLUGIN_LOADED, plugin=info.name, version=info.version, api=api)
+            logger.info("loaded plugin %s %s", info.name, info.version)
+            return loaded
+        except Exception as exc:
+            logger.exception("failed to load plugin %s %s", info.name, info.version)
+            self.bus.publish(PLUGIN_ERROR, plugin=info.name, error=repr(exc))
+            raise PluginLoadError(f"Failed to load plugin {info.name} {info.version}: {exc}") from exc
+
+    def _unload_one(self, loaded: LoadedPlugin) -> None:
+        info = loaded.info
+        logger.info("unloading plugin %s %s", info.name, info.version)
+        try:
+            unload = getattr(loaded.module, "unload", None)
+            if unload is not None:
+                unload(loaded.api)
+        except Exception:
+            logger.exception("plugin %s unload hook failed", info.name)
+        finally:
+            loaded.api.close()
+            self._loaded.pop(info.name, None)
+            self.bus.publish(PLUGIN_UNLOADED, plugin=info.name, version=info.version)
+
+    @staticmethod
+    def _import_plugin(info: PluginInfo) -> Any:
+        if info.entry_point:
+            entry = info.entry_point
+            module_name = entry.split(":")[0]
+            spec = importlib.util.find_spec(module_name)
+            if spec is None:
+                # The ini may live next to the module but not be importable by name.
+                source = Path(info.source or "")
+                if source and str(source) not in sys.path:
+                    sys.path.insert(0, str(source))
+                spec = importlib.util.find_spec(module_name)
+            if spec is None:
+                raise ImportError(f"Cannot import plugin module {module_name!r} (from {info.entry_point})")
+            return importlib.import_module(module_name)
+        # Fall back to the source directory (directory or package name).
+        source = Path(info.source or "")
+        module_name = info.name
+        if source and str(source) not in sys.path:
+            sys.path.insert(0, str(source))
+        spec = importlib.util.find_spec(module_name)
+        if spec is None:
+            # Try the parent of the ini file as a package-less location.
+            parent = source.parent if source.is_dir() else source
+            if str(parent) not in sys.path:
+                sys.path.insert(0, str(parent))
+            spec = importlib.util.find_spec(module_name)
+        if spec is None:
+            raise ImportError(f"Cannot import plugin module {module_name!r}")
+        return importlib.import_module(module_name)

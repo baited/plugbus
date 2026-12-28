@@ -1,0 +1,48 @@
+"""plugbus: a lightweight, runtime plugin system for Python.
+
+Quick start::
+
+    from plugbus import PluginManager, PluginFinder, PluginLocation
+
+    finder = PluginFinder(["./plugins"])
+    manager = PluginManager(finder)
+    manager.load_all()
+
+    manager.bus.publish("user.login", user="gary")
+
+See the README for the plugin ``plugin.ini`` format and API.
+"""
+
+from .events import Event, EventBus
+from .finder import PluginFinder, PluginLocation
+from .manager import (
+    PluginConflictError,
+    PluginError,
+    PluginLoadError,
+    PluginManager,
+    PluginNotFoundError,
+    PluginResolutionError,
+)
+from .plugin import PluginAPI, PluginDependency, PluginInfo
+from .versioning import Version, compare_versions, latest
+
+__all__ = [
+    "Event",
+    "EventBus",
+    "PluginAPI",
+    "PluginConflictError",
+    "PluginDependency",
+    "PluginError",
+    "PluginFinder",
+    "PluginInfo",
+    "PluginLoadError",
+    "PluginLocation",
+    "PluginManager",
+    "PluginNotFoundError",
+    "PluginResolutionError",
+    "Version",
+    "compare_versions",
+    "latest",
+]
+
+__version__ = "0.1.0"

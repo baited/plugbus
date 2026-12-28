@@ -1,0 +1,149 @@
+# plugbus
+
+A lightweight, dependency-free plugin system for Python 3.12+ with runtime
+loading/unloading, versioned plugins, an event pub/sub bus, hooks, and a
+plugin-to-plugin function API.
+
+## Features
+
+- **Plugin finder** — discovers plugins across multiple directories and importable
+  Python modules/packages.
+- **Versioning** — compare version strings (`1.10.0 > 1.9.0`, pre-releases, etc.). A
+  plugin can have many versions available but only one can be loaded at a time.
+- **Event system** — synchronous, thread-safe pub/sub (`EventBus`), including
+  wildcard-style global subscribers and async handlers.
+- **Hooks** — plugins register named hooks; the host invokes them via `PluginAPI`.
+- **Functions** — plugins register named functions that other plugins/the host call.
+- **Dependencies** — plugins declare plugin and pip dependencies; the manager loads
+  them automatically and validates version constraints.
+- **Conflicts** — plugins declare conflicting plugins; loading a conflicting plugin
+  raises `PluginConflictError`.
+- **Runtime load/unload** — `manager.load` / `manager.unload` at any time.
+- **INI metadata** — each plugin is described by an `plugin.ini` / `<name>.ini`.
+- **Module or package** — a plugin can be a single `.py` module or a Python package.
+
+## Install
+
+```powershell
+uv sync
+```
+
+## Quick start
+
+Layout:
+
+```
+my_project/
+  plugins/
+    greet/
+      plugin.ini
+      __init__.py
+    clock/
+      plugin.ini
+      __init__.py
+```
+
+`plugins/greet/plugin.ini`:
+
+```ini
+[plugin]
+name = greet
+version = 1.2.0
+description = Greets users
+entry_point = greet:plugin
+dependencies = clock>=0.1.0
+conflicts = strict_greeter
+```
+
+`plugins/greet/__init__.py`:
+
+```python
+def plugin(api):
+    @api.function("greet")
+    def greet(name: str) -> str:
+        return f"Hello, {name}!"
+
+    @api.hook("before_greet")
+    def _log(name, **kwargs):
+        api.publish("greet.before", name=name)
+```
+
+Host:
+
+```python
+from plugbus import PluginManager, PluginFinder
+
+manager = PluginManager(PluginFinder(["plugins"]))
+manager.load_all()                 # or manager.load("greet")
+
+print(manager.call("greet", "greet", "world"))   # Hello, world!
+
+manager.bus.publish("app.start")
+manager.unload("greet")
+```
+
+## Plugin API
+
+Inside `plugin(api)`:
+
+| Call | Purpose |
+| --- | --- |
+| `api.function("name")` / `api.register_function("name", fn)` | expose a callable |
+| `api.hook("name")` (decorator) or `api.add_hook("name", fn)` | register a hook |
+| `api.subscribe(event, fn)` / `api.publish(event, *a, **kw)` | use the bus |
+| `api.plugin_name`, `api.plugin_version` | identity |
+
+The module may also define `unload(api)` for cleanup.
+
+## INI reference
+
+```ini
+[plugin]
+name = myplugin          ; required (defaults to filename stem)
+version = 1.0.0          ; required (defaults to 0.0.0)
+description = ...
+author = ...
+entry_point = pkg.module:plugin   ; module:callable (defaults to <name>:plugin)
+dependencies = lib>=1.0, other    ; comma/newline separated; prefix pip: or use pip_dependencies
+conflicts = a, b
+enabled = true           ; whether load_all() picks it up
+```
+
+Dependencies support constraints: `name>=1.2`, `==2.0`, `!=1.3`, etc. Entries in
+`pip_dependencies` (or `requirements`) are recorded as pip dependencies (not
+auto-installed).
+
+## Version strings
+
+Versions are compared numerically per component, so `1.10.0 > 1.9.0` (not
+lexicographic). Pre-releases (`1.0.0-alpha`, `1.0.0rc1`), post-releases
+(`1.0.0.post1`) and dev releases are supported; unparseable strings sort last.
+
+```python
+from plugbus import Version, compare_versions, latest
+
+compare_versions("1.10.0", "1.9.0")   # 1
+Version("1.0.0-rc1") < Version("1.0.0")
+latest(["1.0.0", "1.10.0"])           # Version("1.10.0")
+```
+
+## Errors
+
+- `PluginNotFoundError` — plugin/version not found or not loaded.
+- `PluginLoadError` — plugin failed to import/register.
+- `PluginConflictError` — version or conflict violation.
+- `PluginResolutionError` — missing/unsatisfied dependency.
+
+Loading is transactional per plugin: a failed load leaves the previous state intact.
+
+## Tests
+
+```powershell
+uv run pytest -q
+```
+
+## Demo
+
+```powershell
+uv run python -m demo.demo
+```

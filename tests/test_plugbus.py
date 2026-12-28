@@ -1,0 +1,442 @@
+from __future__ import annotations
+
+import sys
+import textwrap
+
+import pytest
+
+from plugbus import (
+    PluginConflictError,
+    PluginManager,
+    PluginNotFoundError,
+    PluginResolutionError,
+    PluginFinder,
+    PluginLocation,
+    Version,
+    compare_versions,
+    latest,
+)
+
+
+def write_plugin(directory, name, version="1.0.0", extra="", entry=None, deps=None, conflicts=None):
+    directory.mkdir(parents=True, exist_ok=True)
+    # Distinct filenames per version so multiple versions coexist in one dir.
+    filename = f"{name}-{version}.ini" if version != "0.0.0" else f"{name}.ini"
+    if entry is None:
+        entry = f"{name}:plugin"
+    ini = textwrap.dedent(
+        f"""\
+        [plugin]
+        name = {name}
+        version = {version}
+        description = test plugin {name}
+        entry_point = {entry}
+
+        """
+    )
+    if deps:
+        ini += "dependencies = " + ",".join(deps) + "\n\n"
+    if conflicts:
+        ini += "conflicts = " + ",".join(conflicts) + "\n\n"
+    ini += extra
+    (directory / filename).write_text(ini, encoding="utf-8")
+    return directory
+
+
+def write_module(directory, name, body):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{name}.py").write_text(textwrap.dedent(body), encoding="utf-8")
+    return directory
+
+
+@pytest.fixture
+def plugins(tmp_path):
+    root = tmp_path / "plugins"
+    root.mkdir()
+    return root
+
+
+def make_manager(plugins, *extra_dirs):
+    locations = [PluginLocation.from_path(plugins)] + [PluginLocation.from_path(d) for d in extra_dirs]
+    return PluginManager(PluginFinder(locations))
+
+
+# ---------------------------------------------------------------- versioning
+def test_version_ordering():
+    versions = ["1.2.0", "1.10.0", "1.9.1", "2.0.0", "1.0.0"]
+    assert sorted(versions, key=Version) == ["1.0.0", "1.2.0", "1.9.1", "1.10.0", "2.0.0"]
+    assert compare_versions("1.10.0", "1.9.0") == 1
+    assert compare_versions("1.0.0", "1.0") == 0
+    assert compare_versions("2.0.0", "10.0.0") == -1
+
+
+def test_version_prerelease():
+    assert Version("1.0.0-alpha") < Version("1.0.0")
+    assert Version("1.0.0rc1") < Version("1.0.0")
+    assert Version("1.0.0.post1") > Version("1.0.0")
+
+
+def test_version_invalid():
+    assert not Version("not a version").valid
+    assert latest(["bogus", "1.0.0"]) == Version("1.0.0")
+    assert latest([]) is None
+
+
+# ---------------------------------------------------------------- discovery
+def test_finder_multiple_locations(tmp_path):
+    one = tmp_path / "one"
+    two = tmp_path / "two"
+    write_plugin(one, "alpha", "1.0.0")
+    write_plugin(two, "beta", "2.0.0")
+    write_plugin(one, "alpha", "2.0.0")  # duplicate name, newer version in same dir overwrites ini
+
+    manager = make_manager(one, two)
+    names = {i.name for i in manager.discovered()}
+    assert {"alpha", "beta"} <= names
+
+
+def test_finder_duplicate_versions_across_locations(tmp_path):
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    write_plugin(a, "thing", "1.0.0")
+    write_plugin(b, "thing", "2.0.0")
+    finder = PluginFinder([PluginLocation.from_path(a), PluginLocation.from_path(b)])
+    assert sorted(i.version for i in finder.versions("thing")) == ["1.0.0", "2.0.0"]
+
+
+def test_finder_missing_location_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        PluginFinder([tmp_path / "does" / "not" / "exist"])
+
+
+# ---------------------------------------------------------------- load / unload
+def test_load_and_unload(plugins):
+    write_module(
+        plugins,
+        "hello",
+        """
+        calls = []
+        def plugin(api):
+            calls.append("loaded")
+            @api.function("shout")
+            def shout(text):
+                return text.upper()
+            api.subscribe("ping", lambda event, value: calls.append(value))
+        def unload(api):
+            calls.append("unloaded")
+        """,
+    )
+    (plugins / "hello.ini").write_text(
+        "[plugin]\nname = hello\nversion = 1.0.0\nentry_point = hello:plugin\n",
+        encoding="utf-8",
+    )
+    manager = make_manager(plugins)
+    assert manager.is_loaded("hello") is False
+    loaded = manager.load("hello")
+    hello_module = sys.modules["hello"]
+    assert loaded.info.version == "1.0.0"
+    assert manager.is_loaded("hello")
+    assert manager.call("hello", "shout", "x") == "X"
+    manager.bus.publish("ping", value="pong")
+    assert manager.loaded["hello"].module.calls == ["loaded", "pong"]
+    manager.unload("hello")
+    assert manager.is_loaded("hello") is False
+    assert hello_module.calls == ["loaded", "pong", "unloaded"]
+
+
+def test_unload_not_loaded(plugins):
+    manager = make_manager(plugins)
+    with pytest.raises(PluginNotFoundError):
+        manager.unload("nope")
+
+
+def test_load_unknown(plugins):
+    manager = make_manager(plugins)
+    with pytest.raises(PluginNotFoundError):
+        manager.load("missing")
+
+
+def test_load_specific_version(plugins):
+    write_module(plugins, "v1", "def plugin(api):\n    pass\n")
+    write_plugin(plugins, "v", "1.0.0", entry="v1:plugin")
+    write_module(plugins, "v2", "def plugin(api):\n    pass\n")
+    write_plugin(plugins, "v", "2.0.0", entry="v2:plugin")
+    manager = make_manager(plugins)
+    assert manager.versions("v") == ["1.0.0", "2.0.0"]
+    assert manager.load("v", "2.0.0").info.version == "2.0.0"
+    with pytest.raises(PluginNotFoundError):
+        manager.load("v", "9.9.9")
+
+
+def test_only_one_version_loaded(plugins):
+    write_module(plugins, "v1", "def plugin(api):\n    pass\n")
+    write_plugin(plugins, "v", "1.0.0", entry="v1:plugin")
+    write_module(plugins, "v2", "def plugin(api):\n    pass\n")
+    write_plugin(plugins, "v", "2.0.0", entry="v2:plugin")
+    manager = make_manager(plugins)
+    manager.load("v", "1.0.0")
+    with pytest.raises(PluginConflictError):
+        manager.load("v", "2.0.0")
+
+
+def test_load_failure_does_not_leave_plugin(plugins):
+    write_plugin(plugins, "broken", entry="missing_module:plugin")
+    manager = make_manager(plugins)
+    with pytest.raises(Exception):
+        manager.load("broken")
+    assert "broken" not in manager.loaded
+
+
+# ---------------------------------------------------------------- dependencies / conflicts
+def test_dependency_loaded_automatically(plugins):
+    write_plugin(plugins, "lib", "1.0.0")
+    write_module(
+        plugins,
+        "lib",
+        """
+        def plugin(api):
+            @api.function("double")
+            def double(x):
+                return x * 2
+        """,
+    )
+    write_plugin(
+        plugins,
+        "user",
+        deps=["lib>=1.0.0"],
+        entry="user_plugin:plugin",
+    )
+    write_module(
+        plugins,
+        "user_plugin",
+        """
+        def plugin(api):
+            @api.function("use_lib")
+            def use_lib(x):
+                return "ok"
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("user")
+    assert set(manager.loaded) == {"lib", "user"}
+    assert manager.call("user", "use_lib", 1) == "ok"
+
+
+def test_missing_dependency(plugins):
+    write_plugin(plugins, "user", deps=["ghost>=1.0"], entry="u:plugin")
+    write_module(plugins, "u", "def plugin(api): pass")
+    manager = make_manager(plugins)
+    with pytest.raises(PluginResolutionError):
+        manager.load("user")
+
+
+def test_unsatisfied_dependency_version(plugins):
+    write_plugin(plugins, "lib", "1.0.0")
+    write_plugin(plugins, "user", deps=["lib>=2.0"], entry="u2:plugin")
+    write_module(plugins, "u2", "def plugin(api): pass")
+    manager = make_manager(plugins)
+    with pytest.raises(PluginResolutionError):
+        manager.load("user")
+
+
+def test_conflict(plugins):
+    write_plugin(plugins, "a", entry="a_mod:plugin")
+    write_plugin(plugins, "b", conflicts=["a"], entry="b_mod:plugin")
+    write_module(plugins, "a_mod", "def plugin(api): pass")
+    write_module(plugins, "b_mod", "def plugin(api): pass")
+    manager = make_manager(plugins)
+    manager.load("a")
+    with pytest.raises(PluginConflictError):
+        manager.load("b")
+
+
+def test_load_all_respects_dependencies(plugins):
+    write_plugin(plugins, "lib", "1.0.0", entry="lib_impl:plugin")
+    write_module(plugins, "lib_impl", "def plugin(api):\n    @api.function('ping')\n    def ping():\n        return 'pong'\n")
+    write_plugin(plugins, "app", deps=["lib"], entry="app_mod:plugin")
+    write_module(plugins, "app_mod", "def plugin(api):\n    @api.function('go')\n    def go():\n        return 'done'\n")
+    manager = make_manager(plugins)
+    loaded = manager.load_all()
+    assert {"lib", "app"} <= set(manager.loaded)
+    assert manager.call("lib", "ping") == "pong"
+
+
+# ---------------------------------------------------------------- events / hooks / functions
+def test_events_pubsub(plugins):
+    manager = make_manager(plugins)
+    seen = []
+    unsubscribe = manager.bus.subscribe("x", lambda event, value: seen.append(value))
+    manager.bus.publish("x", value=1)
+    manager.bus.publish("x", value=2)
+    assert seen == [1, 2]
+    unsubscribe()
+    manager.bus.publish("x", value=3)
+    assert seen == [1, 2]
+
+
+def test_plugin_registers_function_and_hook(plugins):
+    write_module(
+        plugins,
+        "h",
+        """
+        def plugin(api):
+            @api.function("double")
+            def double(x):
+                return x * 2
+
+            @api.hook("on_greet")
+            def greet(name, **kwargs):
+                return f"hi {name}"
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("h")
+    assert manager.call("h", "double", 21) == 42
+    assert "double" in manager.get_api("h").function_names()
+    assert "on_greet" in manager.get_api("h").hook_names()
+
+
+def test_published_events_reach_plugin(plugins):
+    write_module(
+        plugins,
+        "listener",
+        """
+        seen = []
+        def plugin(api):
+            api.subscribe("job.done", lambda event, value: seen.append(value))
+        def unload(api):
+            pass
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("listener")
+    manager.bus.publish("job.done", value=7)
+    assert manager.loaded["listener"].module.seen == [7]
+
+
+def test_plugin_loaded_event(plugins):
+    write_module(plugins, "m", "def plugin(api): pass")
+    manager = make_manager(plugins)
+    events = []
+    manager.bus.subscribe("plugin_loaded", lambda event, **kw: events.append(kw["plugin"]))
+    manager.load("m")
+    assert "m" in events
+
+
+def test_unload_clears_functions(plugins):
+    write_module(plugins, "m", "def plugin(api):\n    @api.function('f')\n    def f():\n        return 1\n")
+    manager = make_manager(plugins)
+    manager.load("m")
+    manager.unload("m")
+    with pytest.raises(PluginNotFoundError):
+        manager.call("m", "f")
+
+
+# ---------------------------------------------------------------- ini parsing
+def test_ini_parse(plugins):
+    write_plugin(
+        plugins,
+        "meta",
+        version="0.3.1",
+        entry="mod:plugin",
+        deps=["lib>=1.0", "other"],
+        conflicts=["x", "y"],
+        extra="",
+    )
+    (plugins / "meta.ini").write_text(
+        textwrap.dedent(
+            """\
+            [plugin]
+            name = meta
+            version = 0.3.1
+            description = desc
+            entry_point = mod:plugin
+            dependencies = lib>=1.0, other
+            conflicts = x, y
+            enabled = false
+            """
+        ),
+        encoding="utf-8",
+    )
+    finder = PluginFinder([PluginLocation.from_path(plugins)])
+    info = finder.find_one("meta")
+    assert info is not None
+    assert info.version == "0.3.1"
+    assert [(d.name, d.version) for d in info.dependencies] == [("lib", ">=1.0"), ("other", None)]
+    assert info.conflicts == ["x", "y"]
+    assert info.enabled_by_default is False
+
+
+def test_package_plugin_discovered(plugins):
+    (plugins / "pkg").mkdir()
+    (plugins / "pkg" / "__init__.py").write_text(
+        "def plugin(api):\n"
+        "    @api.function('hi')\n"
+        "    def hi():\n"
+        "        return 'pkg'\n",
+        encoding="utf-8",
+    )
+    (plugins / "pkg" / "plugin.ini").write_text(
+        "[plugin]\nname = pkg\nversion = 3.0.0\nentry_point = pkg:plugin\n",
+        encoding="utf-8",
+    )
+    manager = make_manager(plugins)
+    manager.load("pkg")
+    assert manager.call("pkg", "hi") == "pkg"
+
+
+def test_disabled_plugin_not_loaded_by_default(plugins):
+    write_module(plugins, "off", "def plugin(api):\n    @api.function('x')\n    def x():\n        return 1\n")
+    (plugins / "off.ini").write_text(
+        "[plugin]\nname = off\nversion = 1.0.0\nentry_point = off:plugin\nenabled = false\n",
+        encoding="utf-8",
+    )
+    manager = make_manager(plugins)
+    manager.load_all()
+    assert "off" not in manager.loaded
+
+
+def test_async_subscriber(plugins):
+    write_module(
+        plugins,
+        "asyncplug",
+        """
+        seen = []
+        def plugin(api):
+            async def handle(event, value):
+                seen.append(value)
+            api.subscribe("async.event", handle)
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("asyncplug")
+    manager.bus.publish("async.event", value=5)
+    assert manager.loaded["asyncplug"].module.seen == [5]
+
+
+def test_module_location(tmp_path):
+    mod_dir = tmp_path / "mods"
+    mod_dir.mkdir()
+    (mod_dir / "mymod.py").write_text(
+        "def plugin(api):\n"
+        "    @api.function('f')\n"
+        "    def f():\n"
+        "        return 'mod'\n",
+        encoding="utf-8",
+    )
+    (mod_dir / "mymod.ini").write_text(
+        "[plugin]\nname = mymod\nversion = 1.0.0\nentry_point = mymod:plugin\n",
+        encoding="utf-8",
+    )
+    import sys
+
+    sys.path.insert(0, str(mod_dir))
+    try:
+        finder = PluginFinder([PluginLocation.from_module("mymod")])
+        info = finder.find_one("mymod")
+        assert info is not None and info.version == "1.0.0"
+        manager = PluginManager(finder)
+        manager.load("mymod")
+        assert manager.call("mymod", "f") == "mod"
+    finally:
+        sys.path.remove(str(mod_dir))

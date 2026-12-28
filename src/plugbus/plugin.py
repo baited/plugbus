@@ -1,0 +1,172 @@
+"""Plugin metadata models and the plugin API contract."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Protocol, runtime_checkable
+
+from .events import EventBus
+from .versioning import Version
+
+
+@dataclass(frozen=True)
+class PluginDependency:
+    """A dependency declared by a plugin.
+
+    ``name`` may be a plugin name (without version); when ``version`` is given
+    it is a constraint of the form ``>=1.2`` / ``==1.0`` / ``!=1.1`` etc.
+    ``pip`` marks the entry as a Python package requirement instead of a plugin.
+    """
+
+    name: str
+    version: str | None = None
+    kind: str = "plugin"  # "plugin" | "pip"
+    optional: bool = False
+
+    def __str__(self) -> str:
+        if self.kind == "pip":
+            return f"pip:{self.name}"
+        return self.name if self.version is None else f"{self.name}{self.version}"
+
+
+@dataclass(frozen=True)
+class PluginInfo:
+    """Everything known about a plugin before (or without) loading it."""
+
+    name: str
+    version: str
+    description: str = ""
+    author: str = ""
+    entry_point: str | None = None  # module[:attr] or package import path
+    dependencies: list[PluginDependency] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    ini_path: str | None = None
+    source: str | None = None  # location the plugin was found in
+    enabled_by_default: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("Plugin name must not be empty")
+
+    @property
+    def version_obj(self) -> Version:
+        return Version(self.version)
+
+    def satisfies(self, other: PluginInfo) -> bool:
+        """True when this plugin info describes the same plugin version."""
+        return self.name == other.name and self.version == other.version
+
+
+@runtime_checkable
+class Plugin(Protocol):
+    """Contract implemented by plugin modules/packages.
+
+    A plugin may implement any of these hooks; missing ones are skipped.
+    """
+
+    def name(self) -> str: ...
+
+    def version(self) -> str: ...
+
+    def load(self, api: "PluginAPI") -> None: ...
+
+    def unload(self) -> None: ...
+
+
+# Hooks a plugin can register for. Plugins receive a ``PluginAPI`` in ``load``.
+PLUGIN_LOADED = "plugin_loaded"
+PLUGIN_UNLOADED = "plugin_unloaded"
+PLUGIN_ERROR = "plugin_error"
+
+
+class PluginAPI:
+    """The surface exposed to plugins while they are loaded.
+
+    Plugins use this to register hooks, subscribe to events and expose
+    functions that other plugins (or the host) can call.
+    """
+
+    def __init__(
+        self,
+        bus: EventBus,
+        *,
+        plugin_name: str,
+        plugin_version: str,
+    ) -> None:
+        self._bus = bus
+        self._plugin_name = plugin_name
+        self._plugin_version = plugin_version
+        self._hooks: dict[str, list[Callable[..., Any]]] = {}
+        self._functions: dict[str, Callable[..., Any]] = {}
+        self._closed = False
+
+    @property
+    def plugin_name(self) -> str:
+        return self._plugin_name
+
+    @property
+    def plugin_version(self) -> str:
+        return self._plugin_version
+
+    # -- hooks ----------------------------------------------------------
+    def hook(self, name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """Register ``func`` as a hook implementation for ``name``.
+
+        A hook is called by the host through ``PluginAPI.run_hook``; the last
+        registered implementation wins unless the host merges them.
+        """
+
+        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+            self._hooks.setdefault(name, []).append(func)
+            return func
+
+        return decorator
+
+    def add_hook(self, name: str, func: Callable[..., Any]) -> None:
+        self._hooks.setdefault(name, []).append(func)
+
+    def get_hooks(self, name: str) -> list[Callable[..., Any]]:
+        return list(self._hooks.get(name, []))
+
+    def hook_names(self) -> list[str]:
+        return sorted(self._hooks)
+
+    # -- functions ------------------------------------------------------
+    def function(self, name: str | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """Register ``func`` under ``name`` (defaults to its ``__name__``)."""
+
+        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+            self.register_function(name or func.__name__, func)
+            return func
+
+        return decorator
+
+    def register_function(self, name: str, func: Callable[..., Any]) -> None:
+        if self._closed:
+            raise RuntimeError("plugin API is closed")
+        self._functions[name] = func
+
+    def get_function(self, name: str) -> Callable[..., Any]:
+        return self._functions[name]
+
+    def function_names(self) -> list[str]:
+        return sorted(self._functions)
+
+    # -- events ---------------------------------------------------------
+    def subscribe(self, event: str, handler: Callable[..., Any]) -> Callable[..., Any]:
+        if self._closed:
+            raise RuntimeError("plugin API is closed")
+        return self._bus.subscribe(event, handler)
+
+    def publish(self, event: str, *args: Any, **kwargs: Any) -> list[Any]:
+        return self._bus.publish(event, *args, **kwargs)
+
+    # -- lifecycle ------------------------------------------------------
+    def close(self) -> None:
+        """Forget hooks/functions/events. Called when the plugin unloads."""
+        self._hooks.clear()
+        self._functions.clear()
+        self._closed = True
+
+    def __repr__(self) -> str:
+        return f"<PluginAPI {self._plugin_name} {self._plugin_version}>"
