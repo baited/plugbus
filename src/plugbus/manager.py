@@ -140,12 +140,21 @@ class PluginManager:
     def load_all(self, *, enabled_only: bool = True) -> list[LoadedPlugin]:
         """Load all known plugins, respecting dependencies and conflicts.
 
-        Plugins whose dependencies/conflicts cannot be satisfied are skipped.
+        For each plugin name, only the highest available version is considered
+        (lower versions of the same name are ignored). Plugins whose
+        dependencies/conflicts cannot be satisfied are skipped.
         """
         candidates = [i for i in self.discovered() if not enabled_only or i.enabled_by_default]
+        # Keep the highest version per plugin name.
+        highest: dict[str, PluginInfo] = {}
+        for info in candidates:
+            current = highest.get(info.name)
+            if current is None or Version(info.version) > Version(current.version):
+                highest[info.name] = info
+        ordered = sorted(highest.values(), key=lambda i: i.name)
         loaded: list[LoadedPlugin] = []
         skipped: list[str] = []
-        for info in sorted(candidates, key=lambda i: (i.name, Version(i.version).raw)):
+        for info in ordered:
             if info.name in self._loaded:
                 continue
             if not self._deps_satisfied(info):

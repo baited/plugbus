@@ -307,6 +307,19 @@ def test_conflict(plugins):
         manager.load("b")
 
 
+def test_load_all_uses_highest_version(plugins):
+    for version in ("1.0.0", "1.2.0", "2.0.0"):
+        write_module(plugins, f"mod_{version.replace('.', '_')}", "def plugin(api):\n    pass\n")
+        write_plugin(plugins, "v", version, entry=f"mod_{version.replace('.', '_')}:plugin")
+    # a second plugin to ensure co-loading still works
+    write_module(plugins, "other_mod", "def plugin(api): pass")
+    write_plugin(plugins, "other", "1.0.0", entry="other_mod:plugin")
+    manager = make_manager(plugins)
+    manager.load_all()
+    assert manager.is_loaded("v", "2.0.0")
+    assert "other" in manager.loaded
+
+
 def test_load_all_respects_dependencies(plugins):
     write_plugin(plugins, "lib", "1.0.0", entry="lib_impl:plugin")
     write_module(plugins, "lib_impl", "def plugin(api):\n    @api.function('ping')\n    def ping():\n        return 'pong'\n")
