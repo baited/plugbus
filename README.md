@@ -91,6 +91,11 @@ Inside `plugin(api)`:
 | `api.function("name")` / `api.register_function("name", fn)` | expose a callable |
 | `api.hook("name")` (decorator) or `api.add_hook("name", fn)` | register a hook |
 | `api.call(plugin, function, *args, **kw)` | call another plugin's function, forwarding args and returning its value |
+| `api.get_info(plugin)` | metadata (`PluginInfo`) for a discovered plugin, or `None` (loaded or not) |
+| `api.get_loaded_info(plugin)` | metadata for a loaded plugin, or `None` |
+| `api.is_loaded(plugin)` | whether a plugin with that name is loaded |
+| `api.loaded_plugins()` | sorted names of loaded plugins |
+| `api.available_plugins()` | metadata for every discovered plugin |
 | `api.run_hook("name", *args, **kw)` | run this plugin's hooks, return results |
 | `api.subscribe(event, fn)` / `api.publish(event, *a, **kw)` | use the bus |
 | `api.plugin_name`, `api.plugin_version` | identity |`

@@ -102,6 +102,14 @@ class PluginManager:
     def versions(self, name: str) -> list[str]:
         return sorted({i.version for i in self.discovered() if i.name == name}, key=Version)
 
+    def find_one(self, name: str, version: str | None = None) -> PluginInfo | None:
+        """Return metadata for a discovered plugin, or ``None`` if not found."""
+        for info in self.available(name):
+            if version is not None and info.version != version:
+                continue
+            return info
+        return None
+
     # -- loading --------------------------------------------------------
     def load(
         self,

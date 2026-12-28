@@ -332,6 +332,55 @@ def test_load_all_respects_dependencies(plugins):
 
 
 # ---------------------------------------------------------------- events / hooks / functions
+def test_api_inspect_other_plugins(plugins):
+    write_plugin(plugins, "target", "2.1.0", deps=["other>=1.0"], conflicts=["rival"], entry="target_impl:plugin")
+    write_module(plugins, "target_impl", "def plugin(api): pass")
+    write_plugin(plugins, "other", "1.0.0", entry="other_impl:plugin")
+    write_module(plugins, "other_impl", "def plugin(api): pass")
+    write_module(
+        plugins,
+        "inspector",
+        """
+        def plugin(api):
+            @api.function("inspect")
+            def inspect(name):
+                info = api.get_info(name)
+                if info is None:
+                    return None
+                return {
+                    "name": info.name,
+                    "version": info.version,
+                    "deps": [str(d) for d in info.dependencies],
+                    "conflicts": info.conflicts,
+                }
+
+            @api.function("is_loaded")
+            def is_loaded(name):
+                return api.is_loaded(name)
+
+            @api.function("loaded_list")
+            def loaded_list():
+                return api.loaded_plugins()
+        """,
+    )
+    manager = make_manager(plugins)
+    manager.load("inspector")
+    # target is not loaded but is discoverable
+    assert manager.call("inspector", "inspect", "target") == {
+        "name": "target",
+        "version": "2.1.0",
+        "deps": ["other>=1.0"],
+        "conflicts": ["rival"],
+    }
+    assert manager.call("inspector", "is_loaded", "target") is False
+    # unknown plugin
+    assert manager.call("inspector", "inspect", "nope") is None
+    # load target and re-inspect
+    manager.load("target")
+    assert manager.call("inspector", "is_loaded", "target") is True
+    assert "target" in manager.call("inspector", "loaded_list")
+
+
 def test_events_pubsub(plugins):
     manager = make_manager(plugins)
     seen = []

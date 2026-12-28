@@ -168,6 +168,43 @@ class PluginAPI:
             raise RuntimeError("plugin API has no manager bound; cannot call other plugins")
         return self._manager.call(plugin, function, *args, **kwargs)
 
+    # -- inspecting other plugins ---------------------------------------
+    def get_info(self, plugin: str) -> PluginInfo | None:
+        """Return metadata for a discovered plugin (``None`` if unknown).
+
+        Works whether or not the plugin is currently loaded. The returned
+        :class:`~plugbus.plugin.PluginInfo` includes name, version, description,
+        dependencies, conflicts, and entry point.
+        """
+        if self._manager is None:
+            raise RuntimeError("plugin API has no manager bound; cannot inspect plugins")
+        return self._manager.find_one(plugin)
+
+    def get_loaded_info(self, plugin: str) -> PluginInfo | None:
+        """Return metadata for a loaded plugin, or ``None`` if it isn't loaded."""
+        if self._manager is None:
+            raise RuntimeError("plugin API has no manager bound; cannot inspect plugins")
+        loaded = self._manager.loaded.get(plugin)
+        return loaded.info if loaded else None
+
+    def is_loaded(self, plugin: str) -> bool:
+        """Return ``True`` if a plugin with that name is currently loaded."""
+        if self._manager is None:
+            raise RuntimeError("plugin API has no manager bound; cannot inspect plugins")
+        return self._manager.is_loaded(plugin)
+
+    def loaded_plugins(self) -> list[str]:
+        """Names of all currently loaded plugins."""
+        if self._manager is None:
+            raise RuntimeError("plugin API has no manager bound; cannot inspect plugins")
+        return sorted(self._manager.loaded)
+
+    def available_plugins(self) -> list[PluginInfo]:
+        """Metadata for every discovered plugin (loaded or not)."""
+        if self._manager is None:
+            raise RuntimeError("plugin API has no manager bound; cannot inspect plugins")
+        return self._manager.available()
+
     # -- functions ------------------------------------------------------
     def function(self, name: str | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """Register ``func`` under ``name`` (defaults to its ``__name__``)."""
