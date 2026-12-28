@@ -217,6 +217,33 @@ uv run pytest -q
 
 ## Demo
 
+Run the example from the repository root:
+
 ```powershell
-uv run python -m demo.demo
+uv run python examples/demo.py
 ```
+
+The demo is not shipped with the packaged library; it lives in `examples/`.
+
+## Installing
+
+The package is installable from GitHub or PyPI (once published):
+
+```powershell
+# From GitHub
+pip install "git+https://github.com/baited/plugbus.git"
+# or pin a tag / commit
+pip install "git+https://github.com/baited/plugbus.git@v0.1.0"
+
+# From PyPI (after publishing)
+pip install plugbus
+```
+
+With uv: `uv add "git+https://github.com/baited/plugbus.git"` or `uv add plugbus`.
+
+## License
+
+MIT — see [LICENSE](LICENSE). You may use, modify, and redistribute the code
+freely. Note that a published release stays under its original license; if you
+wish to license future releases differently, do so for new versions only
+(prior versions remain under the license they were distributed with).

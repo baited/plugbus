@@ -1,1 +1,0 @@
-"""Example host app package. See :mod:`demo.demo` for the runnable example."""

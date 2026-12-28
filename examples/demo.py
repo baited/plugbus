@@ -1,4 +1,11 @@
-"""Example host app demonstrating the plugbus API."""
+"""Example host app demonstrating the plugbus API.
+
+Run from the repository root with::
+
+    uv run python examples/demo.py
+
+or, if ``plugbus`` is installed, ``python examples/demo.py``.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +15,8 @@ from plugbus import PluginManager, PluginFinder
 
 
 def main() -> None:
-    plugin_dir = Path(__file__).resolve().parents[2] / "examples" / "plugins"
+    # examples/demo.py -> <repo>/examples/plugins
+    plugin_dir = Path(__file__).resolve().parent / "plugins"
     manager = PluginManager(PluginFinder([plugin_dir]))
     manager.load_all()
 
