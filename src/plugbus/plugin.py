@@ -97,11 +97,13 @@ class PluginAPI:
         plugin_name: str,
         plugin_version: str,
         manager: Any | None = None,
+        plugin_module: Any | None = None,
     ) -> None:
         self._bus = bus
         self._plugin_name = plugin_name
         self._plugin_version = plugin_version
         self._manager = manager
+        self._plugin_module = plugin_module
         self._hooks: dict[str, list[Callable[..., Any]]] = {}
         self._functions: dict[str, Callable[..., Any]] = {}
         self._closed = False
@@ -206,6 +208,24 @@ class PluginAPI:
         return sorted(
             info.name for info in self.available_plugins() if cap in info.capabilities
         )
+
+    # -- resources ------------------------------------------------------
+    def resource(self, *parts: str, binary: bool = False):
+        """Open a bundled resource inside this plugin's package.
+
+        Returns a file-like object (text unless ``binary=True``). Uses
+        ``importlib.resources`` so it works when packaged/frozen.
+        """
+        from .resources import resources as _resources
+
+        if self._plugin_module is None:
+            raise RuntimeError("plugin module is not bound to this API")
+        return _resources(self._plugin_module, *parts, binary=binary)
+
+    def read_resource(self, *parts: str, binary: bool = False):
+        """Read a bundled resource inside this plugin's package; returns str/bytes."""
+        with self.resource(*parts, binary=binary) as fh:
+            return fh.read()
 
     def is_loaded(self, plugin: str) -> bool:
         """Return ``True`` if a plugin with that name is currently loaded."""

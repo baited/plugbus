@@ -114,3 +114,17 @@ return value passed back). Only loaded plugins can be called.
   (logged) and continues with the rest, rather than aborting the whole batch.
 - `LoadedPlugin` bundles the `PluginInfo`, the imported module, its `PluginAPI`,
   and an optional `unload` callable. Access via `manager.loaded[name]`.
+
+## Resources (bundled data files)
+
+Plugins can ship non-Python files (images, templates, etc.) inside their package
+and read them with `plugbus.resources` (backed by `importlib.resources`), which
+works from normal installs, zips, and PyInstaller-frozen apps. See
+[API reference — Resources](api.md#resources-plugbusresources) for
+`resources`/`read_resource`/`resource_path` and the `api.resource`/`api.read_resource`
+shorthands. Prefer the file-like API over filesystem paths for frozen/zip
+deployments.
+
+Note: plugbus imports plugin modules dynamically, so PyInstaller cannot discover
+them statically — bundle plugin code (hidden imports) and their data files
+(e.g. `--add-data`/hooks) explicitly, or ship plugins as external data.

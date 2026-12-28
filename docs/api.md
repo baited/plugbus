@@ -274,6 +274,55 @@ types and satisfy the protocols structurally.
 
 ---
 
+## Resources (`plugbus.resources`)
+
+Plugins (and the host) can read non-Python data files bundled inside a plugin's
+Python package using :mod:`importlib.resources` under the hood, so it works with
+zip imports and PyInstaller-frozen apps.
+
+```python
+from plugbus import resources, read_resource, resource_path, ResourceNotFoundError
+
+# plugin: a loaded name, PluginInfo, LoadedPlugin, module name, or module object
+with resources("greeter", "data", "logo.png", binary=True) as fh:
+    data = fh.read()
+
+text = read_resource("greeter", "data", "config.json")       # str
+raw = read_resource("greeter", "data", "bin.dat", binary=True)  # bytes
+
+path = resource_path("greeter", "data", "logo.png")  # str path or None if not a real file
+```
+
+- `resources(plugin, *parts, manager=None, binary=False)` — open a file-like
+  object (text by default, binary if `binary=True`).
+- `read_resource(plugin, *parts, manager=None, binary=False)` — return contents
+  (`str` or `bytes`).
+- `resource_path(plugin, *parts, manager=None) -> str | None` — filesystem path
+  when available, else `None` (use the file-like API then).
+- `ResourceNotFoundError` (subclass of `ImportError`) when the plugin or resource
+  is missing.
+
+`plugin` may be a loaded plugin name, a `PluginInfo`, a `LoadedPlugin`, an
+importable module name string, or an imported module object. Pass `manager=` when
+referring to a loaded plugin by name so the manager's loaded module is used.
+Resources must live inside an importable package/module (loose folder data via
+`PluginInfo.source` is not supported here).
+
+On the plugin API itself, `api.read_resource(*parts, binary=False)` and
+`api.resource(*parts, binary=False)` read resources relative to the **current**
+plugin's package.
+
+### PyInstaller / packaging note
+
+Prefer the file-like API (`resources`/`read_resource`) over filesystem paths: it
+works when data is inside the bundle or a zip. For PyInstaller, ensure plugin
+packages and their data files are included (e.g. `--add-data`/hooks or bundling
+plugins as data), since plugbus imports plugin modules dynamically and PyInstaller
+can't see those imports automatically. See the PyInstaller note in
+[tools.md / core-concepts](core-concepts.md).
+
+---
+
 ## Constants
 
 - `PLUGIN_LOADED = "plugin_loaded"` — published after a plugin loads (with `plugin`, `version`, `api`).

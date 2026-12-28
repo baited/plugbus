@@ -303,6 +303,7 @@ class PluginManager:
                 plugin_name=info.name,
                 plugin_version=info.version,
                 manager=self,
+                plugin_module=module,
             )
             setup = getattr(module, "plugin", None)
             if setup is None:

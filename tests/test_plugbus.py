@@ -22,6 +22,10 @@ from plugbus import (
     set_bus,
     compare_versions,
     latest,
+    read_resource,
+    resource_path,
+    resources,
+    ResourceNotFoundError,
 )
 from plugbus import typings
 
@@ -740,3 +744,53 @@ def test_default_bus_shared_with_manager():
     bus.publish("evt", value=43)
     assert seen == [42, 43]
     set_bus(None)
+
+
+def test_plugin_resources_via_api(tmp_path):
+    # A plugin package with a data file next to its __init__.py
+    pkg = tmp_path / "plugins" / "resplugin"
+    (pkg / "data").mkdir(parents=True)
+    (pkg / "__init__.py").write_text(
+        "def plugin(api):\n"
+        "    @api.function('read')\n"
+        "    def read():\n"
+        "        return api.read_resource('data', 'note.txt')\n"
+        "    @api.function('read_bin')\n"
+        "    def read_bin():\n"
+        "        return api.read_resource('data', 'bin.dat', binary=True)\n",
+        encoding="utf-8",
+    )
+    (pkg / "plugin.ini").write_text(
+        "[plugin]\nname = resplugin\nversion = 1.0.0\nentry_point = resplugin:plugin\n",
+        encoding="utf-8",
+    )
+    (pkg / "data" / "note.txt").write_text("hello resource", encoding="utf-8")
+    (pkg / "data" / "bin.dat").write_bytes(b"\x00\x01binary")
+
+    manager = PluginManager(PluginFinder([tmp_path / "plugins"]))
+    manager.load("resplugin")
+    assert manager.call("resplugin", "read") == "hello resource"
+    assert manager.call("resplugin", "read_bin") == b"\x00\x01binary"
+
+
+def test_resources_module_helpers(tmp_path):
+    pkg = tmp_path / "resmod"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "file.txt").write_text("top-level", encoding="utf-8")
+    import os
+    import sys
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        assert read_resource("resmod", "file.txt") == "top-level"
+        with resources("resmod", "file.txt") as fh:
+            assert fh.read() == "top-level"
+        p = resource_path("resmod", "file.txt")
+        assert p is not None and os.path.exists(p)
+        import pytest
+
+        with pytest.raises(ResourceNotFoundError):
+            read_resource("resmod", "nope.txt")
+    finally:
+        sys.path.remove(str(tmp_path))
