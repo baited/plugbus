@@ -13,7 +13,7 @@ Quick start::
 See the README for the plugin ``plugin.ini`` format and API.
 """
 
-from .events import Event, EventBus
+from .events import Event, EventBus, get_bus, get_or_create_bus, set_bus
 from .finder import PluginFinder, PluginLocation
 from .manager import (
     PluginConflictError,
@@ -29,6 +29,9 @@ from .versioning import Version, compare_versions, latest
 __all__ = [
     "Event",
     "EventBus",
+    "get_bus",
+    "get_or_create_bus",
+    "set_bus",
     "PluginAPI",
     "PluginConflictError",
     "PluginDependency",

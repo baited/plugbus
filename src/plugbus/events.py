@@ -12,6 +12,42 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+# Module-level default bus. It is None until set_bus()/get_bus() creates one;
+# creating a bus is opt-in so importing this module has no side effects.
+_default_bus: EventBus | None = None
+_default_bus_lock = threading.Lock()
+
+
+def set_bus(bus: EventBus | None) -> None:
+    """Set the process-wide default event bus (or ``None`` to clear it).
+
+    After this, :func:`get_bus` returns the given bus until it is changed or
+    cleared. Pass ``None`` to remove the default (subsequent :func:`get_bus`
+    returns ``None`` until a new bus is set or created).
+    """
+    global _default_bus
+    with _default_bus_lock:
+        _default_bus = bus
+
+
+def get_bus() -> EventBus | None:
+    """Return the process-wide default event bus, or ``None`` if none has been set.
+
+    This does **not** create a bus. Use :func:`get_or_create_bus` if you want an
+    auto-created default. To install a bus, call :func:`set_bus`.
+    """
+    with _default_bus_lock:
+        return _default_bus
+
+
+def get_or_create_bus() -> EventBus:
+    """Return the process-wide default bus, creating and setting one if needed."""
+    global _default_bus
+    with _default_bus_lock:
+        if _default_bus is None:
+            _default_bus = EventBus()
+        return _default_bus
+
 
 class EventBus:
     """A synchronous, thread-safe publish/subscribe bus.

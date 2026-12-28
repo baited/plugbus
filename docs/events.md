@@ -51,6 +51,30 @@ used is a fresh one per coroutine handler (via `asyncio.run`), so avoid publishi
 from within a running asyncio loop. Async handler exceptions are logged and
 treated as `None`.
 
+## Central bus (optional)
+
+If you want one shared bus available to all code (independent of any
+`PluginManager`), use the module-level accessors in `plugbus.events` (also exported
+from `plugbus`):
+
+```python
+from plugbus import get_bus, set_bus, get_or_create_bus, EventBus
+
+bus = get_bus()          # None if no bus has been set (does NOT create one)
+set_bus(my_bus)          # install a bus as the default
+set_bus(None)            # clear the default
+
+get_or_create_bus()      # return the default, creating+setting one if absent
+```
+
+- `get_bus()` returns the current default or `None`; it never creates a bus.
+- `set_bus(bus)` (or `None` to clear) installs/removes the default.
+- `get_or_create_bus()` returns the default, creating and setting an `EventBus` if
+  none exists.
+
+You can then pass that bus to a manager to share it: `PluginManager(finder, bus=bus)`,
+or just use the bus directly without any manager.
+
 ## Plugins and events
 
 Plugins get the bus via the manager (`manager.bus`) or the plugin API

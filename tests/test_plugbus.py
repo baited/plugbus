@@ -6,6 +6,7 @@ import textwrap
 import pytest
 
 from plugbus import (
+    EventBus,
     PluginConflictError,
     PluginManager,
     PluginNotFoundError,
@@ -13,6 +14,9 @@ from plugbus import (
     PluginFinder,
     PluginLocation,
     Version,
+    get_bus,
+    get_or_create_bus,
+    set_bus,
     compare_versions,
     latest,
 )
@@ -679,3 +683,45 @@ def test_module_location(tmp_path):
         assert manager.call("mymod", "f") == "mod"
     finally:
         sys.path.remove(str(mod_dir))
+
+
+# ---------------------------------------------------------------- central bus
+def test_get_bus_does_not_create():
+    # Ensure a clean slate; get_bus must return None without creating a bus.
+    set_bus(None)
+    assert get_bus() is None
+
+
+def test_set_and_get_bus():
+    bus = EventBus()
+    try:
+        set_bus(bus)
+        assert get_bus() is bus
+    finally:
+        set_bus(None)
+
+
+def test_get_or_create_bus_creates_once():
+    set_bus(None)
+    bus1 = get_or_create_bus()
+    bus2 = get_or_create_bus()
+    assert isinstance(bus1, EventBus)
+    assert bus1 is bus2
+    assert get_bus() is bus1
+    set_bus(None)
+
+
+def test_default_bus_shared_with_manager():
+    set_bus(None)
+    bus = get_or_create_bus()
+    seen = []
+    bus.subscribe("evt", lambda event, value: seen.append(value))
+
+    manager = PluginManager(PluginFinder(), bus=bus)
+    manager.bus.publish("evt", value=42)
+    assert seen == [42]
+
+    # code without the manager can use the same central bus
+    bus.publish("evt", value=43)
+    assert seen == [42, 43]
+    set_bus(None)

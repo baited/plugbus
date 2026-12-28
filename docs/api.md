@@ -236,6 +236,20 @@ string plus args rather than an `Event` instance.)
 
 ---
 
+## Central bus accessors (`plugbus.events`, exported from `plugbus`)
+
+- `set_bus(bus: EventBus | None) -> None` — install (or clear with `None`) the
+  process-wide default bus.
+- `get_bus() -> EventBus | None` — return the default bus, or `None` if none has
+  been set. Does **not** create a bus.
+- `get_or_create_bus() -> EventBus` — return the default bus, creating and
+  setting one if none exists.
+
+These are thread-safe and module-level (process-wide). See
+[Events](events.md#central-bus-optional) for usage.
+
+---
+
 ## Constants
 
 - `PLUGIN_LOADED = "plugin_loaded"` — published after a plugin loads (with `plugin`, `version`, `api`).
