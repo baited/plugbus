@@ -6,6 +6,8 @@ plugin-to-plugin function API.
 
 > Full documentation (usage + complete API reference) lives in [`docs/`](docs/README.md).
 
+> Note: At the time of release, this code is 100% AI generated.
+
 ## Features
 
 - **Plugin finder** — discovers plugins across multiple directories and importable
@@ -229,19 +231,17 @@ The demo is not shipped with the packaged library; it lives in `examples/`.
 
 ## Installing
 
-The package is installable from GitHub or PyPI (once published):
+Install from the Git repository:
 
 ```powershell
-# From GitHub
 pip install "git+https://github.com/baited/plugbus.git"
 # or pin a tag / commit
 pip install "git+https://github.com/baited/plugbus.git@v0.1.0"
-
-# From PyPI (after publishing)
-pip install plugbus
 ```
 
-With uv: `uv add "git+https://github.com/baited/plugbus.git"` or `uv add plugbus`.
+With uv: `uv add "git+https://github.com/baited/plugbus.git"`.
+
+(PyPI availability is not yet decided; no PyPI install instructions are provided.)
 
 ## License
 

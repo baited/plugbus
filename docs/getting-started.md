@@ -2,15 +2,7 @@
 
 ## Install
 
-From PyPI (once published):
-
-```powershell
-pip install plugbus
-# or
-uv add plugbus
-```
-
-From GitHub:
+Install from the Git repository:
 
 ```powershell
 pip install "git+https://github.com/baited/plugbus.git"
@@ -21,9 +13,10 @@ pip install "git+https://github.com/baited/plugbus.git@v0.1.0"
 With uv:
 
 ```powershell
-uv add plugbus
 uv add "git+https://github.com/baited/plugbus.git"
 ```
+
+(PyPI availability is not yet decided; no PyPI install instructions are provided.)
 
 Requires Python 3.12+. There are no runtime dependencies.
 
