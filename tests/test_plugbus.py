@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -773,7 +774,67 @@ def test_plugin_resources_via_api(tmp_path):
     assert manager.call("resplugin", "read_bin") == b"\x00\x01binary"
 
 
-def test_resources_module_helpers(tmp_path):
+def test_scaffolder_package_and_module(tmp_path):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    try:
+        import new_plugin
+
+        # package skeleton with resources
+        pkg_root = tmp_path / "pkg"
+        cfg = {
+            "name": "demoplug", "version": "0.1.0", "description": "d", "author": "a",
+            "type": "package", "entry_point": None,
+            "function_name": "greet", "hook_name": "on_start", "event_name": "hello",
+            "resource_name": "note.txt",
+        }
+        rc = new_plugin.generate(cfg, pkg_root, verify=True)
+        assert rc == 0
+        assert (pkg_root / "demoplug" / "__init__.py").exists()
+        assert (pkg_root / "demoplug" / "plugin.ini").exists()
+        assert (pkg_root / "demoplug" / "resources" / "note.txt").exists()
+        # It is loadable and exposes the generated function + resource
+        from plugbus import PluginManager, PluginFinder
+
+        m = PluginManager(PluginFinder([pkg_root]))
+        m.load("demoplug")
+        assert m.call("demoplug", "greet", "x") == "Hello, x!"
+        assert m.call("demoplug", "read_resource") == "Hello from demoplug resource!\n"
+
+        # module skeleton (no resources dir for modules)
+        mod_root = tmp_path / "mod"
+        cfg2 = dict(cfg, name="demomod", type="module", entry_point="demomod:plugin",
+                    resource_name=None)
+        rc2 = new_plugin.generate(cfg2, mod_root, verify=True)
+        assert rc2 == 0
+        assert (mod_root / "demomod.py").exists()
+        assert (mod_root / "demomod.ini").exists()
+        assert not (mod_root / "resources").exists()
+    finally:
+        sys.path.remove(str(Path(__file__).resolve().parents[1] / "tools"))
+
+
+def test_scaffolder_refuses_nonempty_without_force(tmp_path, capsys):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    try:
+        import new_plugin
+
+        root = tmp_path / "busy"
+        root.mkdir()
+        (root / "existing.txt").write_text("x")
+        cfg = {"name": "x", "version": "1.0.0", "description": "", "author": "",
+               "type": "module", "entry_point": "x:plugin",
+               "function_name": None, "hook_name": None, "event_name": None,
+               "resource_name": None}
+        rc = new_plugin.generate(cfg, root, verify=False)
+        assert rc == 2
+        assert (root / "existing.txt").exists()
+        assert not (root / "x.py").exists()
+    finally:
+        sys.path.remove(str(Path(__file__).resolve().parents[1] / "tools"))
     pkg = tmp_path / "resmod"
     pkg.mkdir()
     (pkg / "__init__.py").write_text("", encoding="utf-8")

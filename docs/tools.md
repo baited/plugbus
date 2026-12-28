@@ -1,5 +1,11 @@
 # Tools
 
+## `tools/new_plugin.py` — plugin scaffolding
+
+See [new-plugin.md](new-plugin.md) for the interactive/non-interactive scaffolding
+wizard that generates a plugin skeleton (package or module) with functions, hooks,
+events, and (for packages) a resources directory, and verifies it loads.
+
 ## `tools/scan_capabilities.py` (optional, not shipped in the wheel)
 
 A standalone, read-only static analyzer that infers *possible* plugin capabilities

@@ -13,5 +13,6 @@ Start here:
 - [Versioning](versioning.md) — how versions are compared and selected.
 - [Events](events.md) — the pub/sub bus, including handler exceptions and threading behavior.
 - [CLI tools](tools.md) — the bundled `scan_capabilities` static analyzer.
+- [Scaffolding a plugin](new-plugin.md) — interactive wizard to generate a plugin skeleton.
 
 For a quick overview see the main [README](../README.md).
