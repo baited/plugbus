@@ -13,6 +13,9 @@ from plugbus import (
     PluginResolutionError,
     PluginFinder,
     PluginLocation,
+    PluginAPI,
+    PluginInfo,
+    PluginDependency,
     Version,
     get_bus,
     get_or_create_bus,
@@ -20,6 +23,7 @@ from plugbus import (
     compare_versions,
     latest,
 )
+from plugbus import typings
 
 
 def write_plugin(directory, name, version="1.0.0", extra="", entry=None, deps=None, conflicts=None):
@@ -709,6 +713,17 @@ def test_get_or_create_bus_creates_once():
     assert bus1 is bus2
     assert get_bus() is bus1
     set_bus(None)
+
+
+def test_typing_protocols_match_implementations():
+    assert isinstance(PluginManager(), typings.PluginManagerLike)
+    assert isinstance(PluginFinder(), typings.PluginFinderLike)
+    assert isinstance(PluginAPI(EventBus(), plugin_name="x", plugin_version="1"), typings.PluginAPILike)
+    assert isinstance(PluginInfo(name="a", version="1"), typings.PluginInfoLike)
+    assert isinstance(PluginDependency(name="a"), typings.PluginDependencyLike)
+    assert isinstance(Version("1.0"), typings.VersionLike)
+    assert isinstance(EventBus(), typings.EventBusLike)
+    assert isinstance(EventBus(), typings.EventBusLike)
 
 
 def test_default_bus_shared_with_manager():

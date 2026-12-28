@@ -13,6 +13,7 @@ Quick start::
 See the README for the plugin ``plugin.ini`` format and API.
 """
 
+from . import typings
 from .events import Event, EventBus, get_bus, get_or_create_bus, set_bus
 from .finder import PluginFinder, PluginLocation
 from .manager import (
@@ -24,6 +25,17 @@ from .manager import (
     PluginResolutionError,
 )
 from .plugin import PluginAPI, PluginDependency, PluginInfo
+from .typings import (
+    EventBusLike,
+    LoadedPluginLike,
+    PluginAPILike,
+    PluginDependencyLike,
+    PluginFinderLike,
+    PluginInfoLike,
+    PluginLocationLike,
+    PluginManagerLike,
+    VersionLike,
+)
 from .versioning import Version, compare_versions, latest
 
 __all__ = [
@@ -46,6 +58,16 @@ __all__ = [
     "Version",
     "compare_versions",
     "latest",
+    "typings",
+    "EventBusLike",
+    "LoadedPluginLike",
+    "PluginAPILike",
+    "PluginDependencyLike",
+    "PluginFinderLike",
+    "PluginInfoLike",
+    "PluginLocationLike",
+    "PluginManagerLike",
+    "VersionLike",
 ]
 
 __version__ = "0.1.0"

@@ -250,6 +250,30 @@ These are thread-safe and module-level (process-wide). See
 
 ---
 
+## Typing protocols (`plugbus.typings`)
+
+The public classes also have structural `typing.Protocol` definitions in
+`plugbus.typings` (exported as `plugbus.typings` and as named protocol objects):
+
+`PluginManagerLike`, `PluginFinderLike`, `PluginLocationLike`, `PluginAPILike`,
+`EventBusLike`, `PluginInfoLike`, `PluginDependencyLike`, `LoadedPluginLike`,
+`VersionLike`, plus `DiscoveryResultLike`.
+
+Use them to annotate consumers against the interface (or for `isinstance` checks —
+they are `runtime_checkable`):
+
+```python
+from plugbus.typings import PluginManagerLike
+
+def run(mgr: PluginManagerLike) -> None:
+    mgr.load_all()
+```
+
+These are typing-only constructs; the concrete classes remain the real runtime
+types and satisfy the protocols structurally.
+
+---
+
 ## Constants
 
 - `PLUGIN_LOADED = "plugin_loaded"` — published after a plugin loads (with `plugin`, `version`, `api`).
