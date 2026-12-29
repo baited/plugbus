@@ -222,11 +222,16 @@ uv run pytest -q
 
 ## Demo
 
-Run the example from the repository root:
+Run the example GUI (tabbed text editor with plugin load/unload, a "Run plugin
+function" panel, and a recent-events view) from the repository root:
 
 ```powershell
 uv run python examples/demo.py
 ```
+
+The example plugins live in `examples/plugins` and demonstrate functions, hooks,
+events, dependencies, conflicts, bundled resources, and capabilities. The GUI's
+behavior is covered by `examples/test_demo.py` (run with `uv run pytest`).
 
 The demo is not shipped with the packaged library; it lives in `examples/`.
 

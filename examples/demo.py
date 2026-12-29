@@ -227,6 +227,8 @@ class EditorApp:
         tree.bind("<Double-1>", self._on_tree_double_click)
 
     def _plugin_log_write(self, message: str) -> None:
+        if not hasattr(self, "_plugin_log") or not self._plugin_log.winfo_exists():
+            return
         self._plugin_log.configure(state="normal")
         self._plugin_log.insert("end", message + "\n")
         self._plugin_log.see("end")
@@ -281,43 +283,58 @@ class EditorApp:
             return
         self.unload_plugin(name)
 
-    def load_plugin(self, name: str) -> None:
+    def _try_load(self, name: str) -> tuple[bool, str]:
+        """Attempt to load ``name`` without UI dialogs; return (ok, message)."""
         try:
-            info = self.manager.load(name)
+            info = self.manager.load(name).info
+            msg = f"Loaded {info.name} {info.version} (capabilities: {', '.join(info.capabilities) or '-'})"
             self._log(f"Loaded plugin {info.name} {info.version}")
-            self._plugin_log_write(f"Loaded {info.name} {info.version} (capabilities: "
-                                   f"{', '.join(info.capabilities) or '-'})")
+            self._plugin_log_write(msg)
             self.refresh_run_choices()
             self.refresh_events()
+            return True, msg
         except Exception as exc:  # noqa: BLE001 - surface any load error in the UI
             self._log(f"Failed to load {name}: {exc}")
             self._plugin_log_write(f"Failed to load {name}: {exc}")
-            messagebox.showerror("Load failed", str(exc))
-        finally:
-            self.refresh_plugin_list()
+            return False, str(exc)
 
-    def unload_plugin(self, name: str) -> None:
+    def _try_unload(self, name: str) -> tuple[bool, str]:
+        """Attempt to unload ``name`` without UI dialogs; return (ok, message)."""
         try:
             self.manager.unload(name)
+            msg = f"Unloaded {name}"
             self._log(f"Unloaded plugin {name}")
-            self._plugin_log_write(f"Unloaded {name}")
+            self._plugin_log_write(msg)
             self.refresh_run_choices()
             self.refresh_events()
+            return True, msg
         except Exception as exc:  # noqa: BLE001
             self._log(f"Failed to unload {name}: {exc}")
             self._plugin_log_write(f"Failed to unload {name}: {exc}")
-            messagebox.showerror("Unload failed", str(exc))
-        finally:
-            self.refresh_plugin_list()
+            return False, str(exc)
+
+    def load_plugin(self, name: str) -> None:
+        ok, msg = self._try_load(name)
+        if not ok:
+            messagebox.showerror("Load failed", msg)
+        self.refresh_plugin_list()
+
+    def unload_plugin(self, name: str) -> None:
+        ok, msg = self._try_unload(name)
+        if not ok:
+            messagebox.showerror("Unload failed", msg)
+        self.refresh_plugin_list()
 
     def reload_all(self) -> None:
         try:
             self.manager.load_all()
-            self._log("Reloaded all plugins")
-            self._plugin_log_write("Reloaded all plugins")
+            msg = "Reloaded all plugins"
+            self._log(msg)
+            self._plugin_log_write(msg)
         except Exception as exc:  # noqa: BLE001
             self._log(f"Reload error: {exc}")
             self._plugin_log_write(f"Reload error: {exc}")
+            messagebox.showerror("Reload failed", str(exc))
         finally:
             self.refresh_plugin_list()
 
