@@ -266,22 +266,28 @@ class EventBus:
         # fire-and-forget: start and return a handle immediately
         if mode is ExecutionMode.ASYNC:
             return self._spawn_async(ordered, event, args, kwargs)
-        # THREAD fire-and-forget
+        # THREAD fire-and-forget: dispatch all handlers concurrently (one
+        # future per handler) so they overlap instead of running one at a time.
+        pool = ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, max(1, len(ordered))), thread_name_prefix="plugbus-publish")
+        futures = [pool.submit(self._call, h, event, *args, **kwargs) for h in ordered]
+
+        def _collect() -> list[Any]:
+            results = []
+            for fut in futures:
+                value = fut.result()
+                if value is not None:
+                    results.append(value)
+            return results
+
         future: Future[list[Any]] = Future()
 
         def _runner() -> None:
             try:
-                results = []
-                for h in ordered:
-                    value = self._call(h, event, *args, **kwargs)
-                    if value is not None:
-                        results.append(value)
-                future.set_result(results)
+                future.set_result(_collect())
             except BaseException as exc:  # noqa: BLE001
                 if not future.done():
                     future.set_exception(exc)
 
-        pool = ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, max(1, len(ordered))), thread_name_prefix="plugbus-publish")
         pool.submit(_runner)
         return future
 

@@ -5,6 +5,16 @@ All notable changes to this project are documented here.
 Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `PluginManager.run_hook` in parallel modes (`THREAD`/`ASYNC`) invoked every
+  plugin's hook twice: it ran each plugin's hooks and then re-ran the flattened
+  hooks. It now collects hooks with `get_hooks` and runs each exactly once.
+- `EventBus.publish(..., parallel=THREAD, block=False)` (fire-and-forget) ran
+  handlers sequentially in a single worker. It now dispatches each handler to
+  the thread pool concurrently, so handlers actually overlap.
+
 ## [0.2.1] - 2026-12-29
 
 ### Added

@@ -1377,3 +1377,55 @@ def test_hook_parallel_across_plugins_manager(plugins):
     api.add_hook("h", lambda: 2)
     api.add_hook("h", lambda: 3)
     assert api.run_hook("h") == [1, 2, 3]
+
+
+def test_publish_fire_and_forget_runs_handlers_concurrently():
+    import threading
+    import time
+
+    from plugbus import EventBus, ExecutionMode
+
+    bus = EventBus()
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def handler(event):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return 1
+
+    for _ in range(4):
+        bus.subscribe("e", handler)
+
+    handle = bus.publish("e", parallel=ExecutionMode.THREAD, block=False)
+    assert sorted(handle.result()) == [1, 1, 1, 1]
+    assert peak == 4, f"expected concurrency 4, got {peak}"
+
+
+def test_manager_run_hook_parallel_invokes_each_hook_once(plugins):
+    import time
+
+    from plugbus import ExecutionMode
+
+    write_module(
+        plugins,
+        "h_once",
+        "calls = 0\nimport time\ndef plugin(api):\n"
+        "    global calls\n"
+        "    def hook():\n"
+        "        global calls\n"
+        "        calls += 1\n"
+        "        time.sleep(0.05)\n"
+        "        return calls\n"
+        "    api.add_hook('h', hook)\n",
+    )
+    manager = make_manager(plugins)
+    manager.load("h_once")
+    results = manager.run_hook("h", parallel=ExecutionMode.THREAD)
+    assert results == [1]

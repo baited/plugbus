@@ -289,22 +289,21 @@ class PluginManager:
         ``PluginAPI.run_hook`` for ``THREAD``/``ASYNC`` (order not guaranteed in
         parallel modes).
         """
-        per_plugin_results = [loaded.api.run_hook(name, *args, parallel=parallel, **kwargs) for loaded in self._loaded.values()]
         if parallel is None:
-            # Sequential: preserve per-plugin and cross-plugin registration order.
+            # Sequential: run each plugin's hooks in registration order and
+            # flatten in per-plugin and cross-plugin order.
             results: list[Any] = []
-            for r in per_plugin_results:
-                results.extend(r)
+            for loaded in self._loaded.values():
+                results.extend(loaded.api.run_hook(name, *args, parallel=None, **kwargs))
             return results
-        # Parallel: run each plugin's hooks in the requested mode, flattened in
-        # completion order (order not guaranteed).
+        # Parallel: collect the hooks and run them together so parallel
+        # mode actually overlaps them (not one chunk per plugin). Hooks must
+        # NOT be invoked here -- run each exactly once below.
         from .events import run_callables_in_parallel
         from .typings import ExecutionMode
 
         plugins = list(self._loaded.values())
         mode = ExecutionMode(parallel)
-        # Flatten all hooks across plugins and run them together so parallel
-        # mode actually overlaps them (not one chunk per plugin).
         all_hooks: list[Callable[..., Any]] = []
         for loaded in plugins:
             all_hooks.extend(loaded.api.get_hooks(name))
