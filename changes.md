@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-29
 
 ### Added
 - Opt-in parallel and asynchronous execution:
@@ -29,12 +29,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `examples/test_demo.py` (headless tests for the GUI demo) and
   `[tool.pytest.ini_options]`. GUI tests skip automatically when no display is
   available; CI (`.github/workflows/tests.yml`) runs them under `xvfb` and also
-  verifies the no-display skip path..
+  verifies the no-display skip path.
+
+### Fixed
+- Demo: the Tools "Run plugin function" panel now lists all discovered plugins
+  (annotated `[loaded]`/`[available]`) instead of only loaded ones, and
+  auto-loads a plugin when selected/run. Fixed `load_plugin` to use
+  `LoadedPlugin.info` and made plugin-log writes tolerant when the dialog is
+  closed; added tests for these.
 
 ### Notes
 - Parallel modes intentionally do not guarantee order and do not protect
   against shared-state races in plugins. Fire-and-forget errors are logged;
   the returned handle can be used to surface them.
+
+## [Unreleased]
+
+No pending changes.
 
 ## [0.2.0] - 2026-12-29
 
@@ -93,6 +104,7 @@ Initial plugin-system release (tag `v0.1.0`, commit `5cd95b9`).
 - Apache-2.0 license; packaging via hatchling (library in the wheel, examples/
   tools/docs in the sdist); `docs/` usage and API reference.
 
-[Unreleased]: https://github.com/baited/plugbus/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/baited/plugbus/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/baited/plugbus/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/baited/plugbus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/baited/plugbus/releases/tag/v0.1.0
