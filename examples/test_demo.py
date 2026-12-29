@@ -128,6 +128,36 @@ def test_events_tab_when_eventshow_not_loaded(demo):
     root.update()
 
 
+def test_tools_lists_discovered_and_autoloads(demo):
+    app, module, root = demo
+    # The Run-plugin combo should list discovered plugins (not just loaded ones).
+    choices = list(app.run_plugin_combo["values"])
+    assert any(c.startswith("wordcount") for c in choices)
+    assert not app.manager.is_loaded("wordcount")
+    # Selecting it fires the binding and auto-loads, populating functions.
+    app.run_plugin_var.set("wordcount [available]")
+    app.run_plugin_combo.event_generate("<<ComboboxSelected>>")
+    root.update()
+    assert app.manager.is_loaded("wordcount")
+    assert "wordcount" in list(app.run_func_combo["values"])
+    root.update()
+
+
+def test_run_plugin_function_autoloads(demo):
+    app, module, root = demo
+    # Pick an unloaded plugin and run one of its functions directly.
+    app.run_plugin_var.set("clock [available]")
+    app._refresh_functions()
+    app.run_func_var.set("now")
+    app.run_args_var.set("")
+    app.run_plugin_function()
+    output = app.run_output.get("1.0", "end-1c")
+    assert "clock.now" in output
+    assert "Traceback" not in output and "error" not in output.lower()
+    assert app.manager.is_loaded("clock")
+    root.update()
+
+
 def test_load_and_unload_plugin_via_app(demo):
     app, module, root = demo
     assert not app.manager.is_loaded("clock")

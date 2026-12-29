@@ -237,7 +237,9 @@ tests with `DISPLAY` unset to verify they skip cleanly.
 ## Demo
 
 Run the example GUI (tabbed text editor with plugin load/unload, a "Run plugin
-function" panel, and a recent-events view) from the repository root:
+function" panel — select an unloaded plugin to auto-load it, comma-separated
+args with int/float coercion, shows result/error — and a recent-events view)
+from the repository root:
 
 ```powershell
 uv run python examples/demo.py

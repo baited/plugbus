@@ -348,6 +348,7 @@ class EditorApp:
         self.run_plugin_var = tk.StringVar()
         self.run_plugin_combo = ttk.Combobox(run_frame, textvariable=self.run_plugin_var, width=24)
         self.run_plugin_combo.grid(row=0, column=1, padx=4, pady=2)
+        self.run_plugin_combo.bind("<<ComboboxSelected>>", self._on_run_plugin_selected)
         ttk.Button(run_frame, text="Refresh list", command=self.refresh_run_choices).grid(row=0, column=2, padx=4)
 
         ttk.Label(run_frame, text="Function").grid(row=1, column=0, sticky="w")
@@ -375,14 +376,40 @@ class EditorApp:
         self.refresh_run_choices()
 
     def refresh_run_choices(self) -> None:
-        loaded = sorted(self.manager.loaded)
-        self.run_plugin_combo["values"] = loaded
-        if loaded and not self.run_plugin_var.get():
-            self.run_plugin_var.set(loaded[0])
+        # List discovered plugins (not just loaded ones) so they're always visible,
+        # annotating which are loaded. Selecting an unloaded plugin and pressing
+        # Run will load it first.
+        discovered = {i.name: i for i in self.manager.discovered()}
+        choices = []
+        for name in sorted(discovered):
+            choices.append(f"{name} [loaded]" if self.manager.is_loaded(name) else f"{name} [available]")
+        self.run_plugin_combo["values"] = choices
+        if choices and not self.run_plugin_var.get():
+            self.run_plugin_var.set(choices[0])
+        self._refresh_functions()
+
+    def _selected_run_plugin(self) -> str | None:
+        """Resolve the combobox value (possibly 'name [loaded/available]') to a name."""
+        value = self.run_plugin_var.get().strip()
+        if not value:
+            return None
+        # Strip the " [status]" suffix if present.
+        for suffix in (" [loaded]", " [available]"):
+            if value.endswith(suffix):
+                return value[: -len(suffix)]
+        return value
+
+    def _on_run_plugin_selected(self, _event=None) -> None:
+        # Selecting an unloaded plugin loads it so its functions are available.
+        name = self._selected_run_plugin()
+        if name and not self.manager.is_loaded(name):
+            ok, _msg = self._try_load(name)
+            if not ok:
+                self.run_output.insert("end", f"Failed to load {name}: {_msg}\n")
         self._refresh_functions()
 
     def _refresh_functions(self) -> None:
-        name = self.run_plugin_var.get()
+        name = self._selected_run_plugin()
         funcs = []
         if name and self.manager.is_loaded(name):
             try:
@@ -415,11 +442,19 @@ class EditorApp:
         return out
 
     def run_plugin_function(self) -> None:
-        name = self.run_plugin_var.get().strip()
+        name = self._selected_run_plugin()
         func = self.run_func_var.get().strip()
         if not name or not func:
+            self.run_output.delete("1.0", "end")
             self.run_output.insert("end", "Select a plugin and function.\n")
             return
+        self.run_output.delete("1.0", "end")
+        # If the plugin isn't loaded yet, load it first so the function exists.
+        if not self.manager.is_loaded(name):
+            ok, msg = self._try_load(name)
+            if not ok:
+                self.run_output.insert("end", f"Failed to load {name}: {msg}\n")
+                return
         try:
             result = self.manager.call(name, func, *self._parse_args(self.run_args_var.get()))
             self.run_output.insert("end", f"{name}.{func}{self._parse_args(self.run_args_var.get())} -> {result!r}\n")
