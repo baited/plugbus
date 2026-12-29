@@ -249,6 +249,22 @@ string plus args rather than an `Event` instance.)
 These are thread-safe and module-level (process-wide). See
 [Events](events.md#central-bus-optional) for usage.
 
+## Central manager accessors (`plugbus.manager`, exported from `plugbus`)
+
+Mirror the bus accessors for the plugin manager:
+
+- `set_manager(manager: PluginManager | None) -> None` — install (or clear with
+  `None`) the process-wide default manager.
+- `get_manager() -> PluginManager | None` — return the default manager, or
+  `None` if none has been set. Does **not** create one.
+- `get_or_create_manager() -> PluginManager` — return the default manager,
+  creating and setting one (with a default finder/bus) if none exists.
+
+Thread-safe and module-level. Note: a manager created via
+`get_or_create_manager()` has no plugin locations by default, so you'd typically
+`set_manager(PluginManager(PluginFinder([...])))` or point the default's finder
+at your plugin directories before loading.
+
 ---
 
 ## Typing protocols (`plugbus.typings`)

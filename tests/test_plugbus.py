@@ -23,6 +23,9 @@ from plugbus import (
     get_bus,
     get_or_create_bus,
     set_bus,
+    get_manager,
+    get_or_create_manager,
+    set_manager,
     compare_versions,
     latest,
     read_resource,
@@ -748,6 +751,37 @@ def test_default_bus_shared_with_manager():
     bus.publish("evt", value=43)
     assert seen == [42, 43]
     set_bus(None)
+
+
+def test_default_manager_accessors():
+    from plugbus import (
+        PluginManager,
+        get_manager,
+        get_or_create_manager,
+        set_manager,
+    )
+
+    set_manager(None)
+    assert get_manager() is None  # does not create
+    m = get_or_create_manager()
+    assert isinstance(m, PluginManager)
+    assert get_manager() is m  # same instance returned
+    set_manager(None)
+    assert get_manager() is None
+
+
+def test_default_manager_shared_with_code_without_manager():
+    from plugbus import PluginFinder, get_manager, set_manager
+
+    set_manager(None)
+    m = get_or_create_manager()
+    m.finder = PluginFinder([Path(__file__).resolve().parents[1] / "examples" / "plugins"])
+    # code without an explicit manager uses the default
+    assert get_manager() is m
+    assert "greet" in {i.name for i in m.discovered()}
+    # clean up
+    m.unload_all()
+    set_manager(None)
 
 
 def test_plugin_resources_via_api(tmp_path):

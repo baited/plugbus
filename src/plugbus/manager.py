@@ -13,6 +13,7 @@ import importlib
 import importlib.util
 import logging
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -51,6 +52,43 @@ class LoadedPlugin:
     module: Any
     api: PluginAPI
     unload: Callable[[], None] | None = None
+
+
+# Module-level default manager. It is None until set_manager()/get_or_create_manager
+# creates one; creating a manager is opt-in so importing this module has no side effects.
+_default_manager: PluginManager | None = None
+_default_manager_lock = threading.Lock()
+
+
+def set_manager(manager: PluginManager | None) -> None:
+    """Set the process-wide default plugin manager (or ``None`` to clear it).
+
+    After this, :func:`get_manager` returns the given manager until it is changed
+    or cleared. Pass ``None`` to remove the default (subsequent
+    :func:`get_manager` returns ``None`` until a new manager is set or created).
+    """
+    global _default_manager
+    with _default_manager_lock:
+        _default_manager = manager
+
+
+def get_manager() -> PluginManager | None:
+    """Return the process-wide default plugin manager, or ``None`` if none set.
+
+    This does **not** create a manager. Use :func:`get_or_create_manager` to get
+    an auto-created default. To install a manager, call :func:`set_manager`.
+    """
+    with _default_manager_lock:
+        return _default_manager
+
+
+def get_or_create_manager() -> PluginManager:
+    """Return the process-wide default manager, creating and setting one if needed."""
+    global _default_manager
+    with _default_manager_lock:
+        if _default_manager is None:
+            _default_manager = PluginManager()
+        return _default_manager
 
 
 def _resolve_entry_point(entry_point: str) -> Callable[..., Any]:

@@ -23,6 +23,9 @@ from .manager import (
     PluginManager,
     PluginNotFoundError,
     PluginResolutionError,
+    get_manager,
+    get_or_create_manager,
+    set_manager,
 )
 from .plugin import PluginAPI, PluginDependency, PluginInfo
 from .resources import (
@@ -63,6 +66,9 @@ __all__ = [
     "PluginManager",
     "PluginNotFoundError",
     "PluginResolutionError",
+    "get_manager",
+    "get_or_create_manager",
+    "set_manager",
     "Version",
     "ResourceNotFoundError",
     "PLATFORM_DEFAULT",

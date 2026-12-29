@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Async execution uses a dedicated background loop and supports both sync
     and async caller contexts.
 - Internal shared helper `run_callables_in_parallel` / `_safe_call`
+- Central plugin-manager accessors `get_manager` / `set_manager` /
+  `get_or_create_manager` (mirror the bus accessors; `get_manager` does not
+  create).
 - Added `examples/test_demo.py` (headless tests for the GUI demo) and
   `[tool.pytest.ini_options]`. GUI tests skip automatically when no display is
   available; CI (`.github/workflows/tests.yml`) runs them under `xvfb` and also
