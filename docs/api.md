@@ -130,13 +130,14 @@ Hooks:
 - `add_hook(name, func)` — register explicitly.
 - `get_hooks(name) -> list[Callable]` — implementations for a hook.
 - `hook_names() -> list[str]`.
-- `run_hook(name, *args, **kwargs) -> list[Any]` — run this plugin's implementations
-  in order; returns non-`None` results; logs/skips exceptions.
-
-Events (delegates to the shared `EventBus`):
-
+- `run_hook(name, *args, parallel=None, **kwargs) -> list[Any]` — run this
+  plugin's implementations (registration order for SYNC; completion order for
+  THREAD/ASYNC, order not guaranteed). Always runs to completion (no
+  fire-and-forget). `parallel` defaults to SYNC; see `ExecutionMode`.
 - `subscribe(event, handler) -> unsubscribe` — subscribe; returns an unsubscribe callable.
-- `publish(event, *args, **kwargs) -> list[Any]` — publish; returns results.
+- `publish(event, *args, parallel=SYNC, block=True, **kwargs) -> list[Any] | handle`
+  — publish; returns results when blocking, otherwise a Future handle when
+  `block=False`. See [Events](../events.md#parallel-execution-opt-in).
 
 Cross-plugin and inspection (requires the manager, which is bound at load time):
 

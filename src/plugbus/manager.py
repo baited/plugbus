@@ -241,16 +241,36 @@ class PluginManager:
         api = self.get_api(plugin)
         return api.get_function(function)(*args, **kwargs)
 
-    def run_hook(self, name: str, *args: Any, **kwargs: Any) -> list[Any]:
+    def run_hook(self, name: str, *args: Any, parallel: Any = None, **kwargs: Any) -> list[Any]:
         """Run hook ``name`` across every loaded plugin.
 
-        All implementations run in plugin-registration order and their non-
-        ``None`` return values are collected. See ``PluginAPI.run_hook``.
+        All implementations run and their non-``None`` return values are
+        collected. ``parallel`` defaults to sequential (SYNC); see
+        ``PluginAPI.run_hook`` for ``THREAD``/``ASYNC`` (order not guaranteed in
+        parallel modes).
         """
-        results: list[Any] = []
-        for loaded in self._loaded.values():
-            results.extend(loaded.api.run_hook(name, *args, **kwargs))
-        return results
+        per_plugin_results = [loaded.api.run_hook(name, *args, parallel=parallel, **kwargs) for loaded in self._loaded.values()]
+        if parallel is None:
+            # Sequential: preserve per-plugin and cross-plugin registration order.
+            results: list[Any] = []
+            for r in per_plugin_results:
+                results.extend(r)
+            return results
+        # Parallel: run each plugin's hooks in the requested mode, flattened in
+        # completion order (order not guaranteed).
+        from .events import run_callables_in_parallel
+        from .typings import ExecutionMode
+
+        plugins = list(self._loaded.values())
+        mode = ExecutionMode(parallel)
+        # Flatten all hooks across plugins and run them together so parallel
+        # mode actually overlaps them (not one chunk per plugin).
+        all_hooks: list[Callable[..., Any]] = []
+        for loaded in plugins:
+            all_hooks.extend(loaded.api.get_hooks(name))
+        if not all_hooks:
+            return []
+        return run_callables_in_parallel(all_hooks, mode, *args, **kwargs)
 
     # -- internals ------------------------------------------------------
     def _resolve_and_load(

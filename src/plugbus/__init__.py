@@ -33,6 +33,7 @@ from .resources import (
     resources,
 )
 from .typings import (
+    ExecutionMode,
     EventBusLike,
     LoadedPluginLike,
     PluginAPILike,
@@ -71,6 +72,7 @@ __all__ = [
     "compare_versions",
     "latest",
     "typings",
+    "ExecutionMode",
     "EventBusLike",
     "LoadedPluginLike",
     "PluginAPILike",

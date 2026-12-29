@@ -140,25 +140,68 @@ class PluginAPI:
     def hook_names(self) -> list[str]:
         return sorted(self._hooks)
 
-    def run_hook(self, name: str, *args: Any, **kwargs: Any) -> list[Any]:
+    def run_hook(
+        self,
+        name: str,
+        *args: Any,
+        parallel: Any = None,
+        **kwargs: Any,
+    ) -> list[Any]:
         """Run every implementation of hook ``name`` and return their results.
 
-        Arguments are forwarded to each implementation. Implementations are
-        invoked in registration order; exceptions are logged and skipped so a
-        single misbehaving hook cannot break the host. Returns the list of
-        non-``None`` return values in call order (empty if no hooks or none
-        returned a value).
+        Arguments are forwarded to each implementation. Hooks are value-returning
+        and always run to completion (no fire-and-forget).
+
+        ``parallel`` controls execution; it defaults to sequential (SYNC):
+          - SYNC (default): run in registration order; results in that order.
+          - THREAD: run concurrently via a thread pool; completion order.
+          - ASYNC: run concurrently via asyncio; completion order.
+        In parallel modes the order of results/calls is **not guaranteed**.
+
+        Exceptions are logged and skipped so a single misbehaving hook cannot
+        break the caller. Returns the list of non-``None`` return values.
         """
-        results: list[Any] = []
-        for func in self._hooks.get(name, []):
-            try:
-                value = func(*args, **kwargs)
-            except Exception:
-                logger.exception("hook %s implementation %s failed", name, getattr(func, "__qualname__", func))
-                continue
-            if value is not None:
-                results.append(value)
-        return results
+        from .typings import ExecutionMode
+
+        mode = ExecutionMode(parallel) if parallel is not None else ExecutionMode.SYNC
+        funcs = list(self._hooks.get(name, []))
+
+        if mode is ExecutionMode.SYNC:
+            results: list[Any] = []
+            for func in funcs:
+                try:
+                    value = func(*args, **kwargs)
+                except Exception:
+                    logger.exception("hook %s implementation %s failed", name, getattr(func, "__qualname__", func))
+                    continue
+                if value is not None:
+                    results.append(value)
+            return results
+
+        if mode is ExecutionMode.THREAD:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=min(32, max(1, len(funcs)))) as pool:
+                futures = [pool.submit(self._run_hook_one, func, name, args, kwargs) for func in funcs]
+                results = []
+                for fut in futures:
+                    value = fut.result()
+                    if value is not None:
+                        results.append(value)
+                return results
+
+        # ASYNC: run concurrently on a dedicated loop via the event bus helpers.
+        from .events import EventBus
+
+        return EventBus._run_async_parallel(funcs, name, args, kwargs)
+
+    @staticmethod
+    def _run_hook_one(func: Callable[..., Any], name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        try:
+            return func(*args, **kwargs)
+        except Exception:
+            logger.exception("hook %s implementation %s failed", name, getattr(func, "__qualname__", func))
+            return None
 
     # -- cross-plugin functions -----------------------------------------
     def call(self, plugin: str, function: str, *args: Any, **kwargs: Any) -> Any:

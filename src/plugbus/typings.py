@@ -16,9 +16,34 @@ described members satisfies the protocol for type-checking purposes.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Iterable, Protocol, runtime_checkable
+import enum
+from concurrent.futures import Future
+from typing import Any, Callable, Iterable, Literal, Protocol, Union, runtime_checkable
 
 from .versioning import Version
+
+
+class ExecutionMode(str, enum.Enum):
+    """How hook/event methods are executed.
+
+    - SYNC: sequential, in the caller's thread, order preserved (default).
+    - THREAD: parallel via a thread pool; order NOT guaranteed.
+    - ASYNC: parallel via asyncio; order NOT guaranteed.
+    """
+
+    SYNC = "sync"
+    THREAD = "thread"
+    ASYNC = "async"
+
+    @classmethod
+    def _missing_(cls, value: object):  # type: ignore[override]
+        # Allow coercion from plain strings like "sync"/"thread"/"async".
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            for member in cls:
+                if member.value == lowered or member.name.lower() == lowered:
+                    return member
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -57,6 +82,8 @@ class PluginInfoLike(Protocol):
 # ---------------------------------------------------------------------------
 EventHandler = Callable[..., Any]
 Unsubscribe = Callable[[], None]
+# A publish returns results when blocking, otherwise a future handle.
+PublishHandle = Union[list[Any], "Future[list[Any]]"]
 
 
 @runtime_checkable
@@ -64,7 +91,14 @@ class EventBusLike(Protocol):
     def subscribe(self, event: str, handler: EventHandler) -> Unsubscribe: ...
     def unsubscribe(self, event: str, handler: EventHandler) -> None: ...
     def subscribe_all(self, handler: EventHandler) -> Unsubscribe: ...
-    def publish(self, event: str, *args: Any, **kwargs: Any) -> list[Any]: ...
+    def publish(
+        self,
+        event: str,
+        *args: Any,
+        parallel: ExecutionMode | str = ExecutionMode.SYNC,
+        block: bool = True,
+        **kwargs: Any,
+    ) -> PublishHandle: ...
     def subscriber_count(self, event: str | None = None) -> int: ...
     def clear(self) -> None: ...
 
@@ -86,7 +120,7 @@ class PluginAPILike(Protocol):
     def add_hook(self, name: str, func: Callable[..., Any]) -> None: ...
     def get_hooks(self, name: str) -> list[Callable[..., Any]]: ...
     def hook_names(self) -> list[str]: ...
-    def run_hook(self, name: str, *args: Any, **kwargs: Any) -> list[Any]: ...
+    def run_hook(self, name: str, *args: Any, parallel: ExecutionMode | str | None = None, **kwargs: Any) -> list[Any]: ...
 
     def subscribe(self, event: str, handler: EventHandler) -> Unsubscribe: ...
     def publish(self, event: str, *args: Any, **kwargs: Any) -> list[Any]: ...
@@ -164,7 +198,7 @@ class PluginManagerLike(Protocol):
     def unload_all(self) -> None: ...
     def get_api(self, name: str) -> PluginAPILike: ...
     def call(self, plugin: str, function: str, *args: Any, **kwargs: Any) -> Any: ...
-    def run_hook(self, name: str, *args: Any, **kwargs: Any) -> list[Any]: ...
+    def run_hook(self, name: str, *args: Any, parallel: ExecutionMode | str | None = None, **kwargs: Any) -> list[Any]: ...
 
 
 # ---------------------------------------------------------------------------

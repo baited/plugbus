@@ -32,11 +32,40 @@ Handlers are called as `handler(event, *args, **kwargs)`.
 
 ## Threading and blocking
 
-- Publishing is **synchronous and blocking**: `publish` runs handlers inline in
-  the caller's thread and returns when all handlers finish. It does not spawn a
-  thread.
-- The bus is thread-safe for subscribe/publish (handlers are copied under a lock
-  at publish time), but handlers themselves run on whoever calls `publish`.
+By default publishing is **synchronous and sequential**: handlers run inline in
+the caller's thread in registration order and `publish` returns the list of
+non-`None` results. The bus is thread-safe for subscribe/publish (handlers are
+copied under a lock at publish time).
+
+### Parallel execution (opt-in)
+
+`publish` accepts keyword-only `parallel` and `block` options:
+
+```python
+from plugbus import ExecutionMode
+
+bus.publish("evt", 1)                                            # SYNC (default)
+bus.publish("evt", 1, parallel=ExecutionMode.THREAD)              # parallel, wait
+bus.publish("evt", 1, parallel=ExecutionMode.ASYNC)               # parallel (async), wait
+bus.publish("evt", 1, parallel=ExecutionMode.THREAD, block=False) # fire-and-forget
+```
+
+- `parallel`: `ExecutionMode.SYNC` (default), `ExecutionMode.THREAD`, or
+  `ExecutionMode.ASYNC`. In `THREAD`/`ASYNC` modes handlers run concurrently;
+  **return/call order is not guaranteed** (results are in completion order).
+  Results exclude `None`.
+- `block`: when `False` (fire-and-forget), handlers are started and a handle is
+  returned immediately — a `concurrent.futures.Future` (THREAD) or asyncio
+  handle (ASYNC) — which the caller can ignore or `.result()` to collect.
+  `block=False` with SYNC is treated as THREAD. Hooks do **not** have a
+  fire-and-forget mode (they always run to completion and return results).
+
+`ExecutionMode` lives in `plugbus.typings` (also re-exported from `plugbus`).
+
+### Async execution context
+
+`ASYNC` mode runs handlers on a dedicated background event loop and supports
+being called from both synchronous and asynchronous contexts.
 
 ## Handler exceptions
 

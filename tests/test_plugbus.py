@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -1094,3 +1096,222 @@ def test_tilde_constraint_via_dependency(plugins):
     manager2 = make_manager(plugins)
     manager2.load("user2")
     assert manager2.is_loaded("lib", "1.5.0")
+
+
+# ---------------------------------------------------------------- parallel / async execution
+def test_execution_mode_enum():
+    from plugbus.typings import ExecutionMode
+
+    assert ExecutionMode.SYNC.value == "sync"
+    assert ExecutionMode.THREAD.value == "thread"
+    assert ExecutionMode.ASYNC.value == "async"
+    # string coercion
+    assert ExecutionMode("async") is ExecutionMode.ASYNC
+    assert ExecutionMode("THREAD") is ExecutionMode.THREAD
+
+
+def test_publish_sync_default_sequential_ordered():
+    from plugbus import EventBus
+
+    bus = EventBus()
+    seen = []
+    bus.subscribe("e", lambda event: seen.append(1))
+    bus.subscribe("e", lambda event: seen.append(2))
+    bus.publish("e")
+    assert seen == [1, 2]  # registration order preserved in SYNC
+
+
+def test_publish_thread_parallel_returns_results():
+    import time
+
+    from plugbus import EventBus, ExecutionMode
+
+    bus = EventBus()
+    for i in range(5):
+        bus.subscribe("e", lambda event, i=i: (time.sleep(0.02), i)[1])
+    t0 = time.time()
+    results = bus.publish("e", parallel=ExecutionMode.THREAD)
+    elapsed = time.time() - t0
+    assert sorted(results) == [0, 1, 2, 3, 4]
+    # parallel should be noticeably faster than sequential (~5 * 0.02)
+    assert elapsed < 0.09
+
+
+def test_publish_async_parallel_returns_results():
+    import time
+
+    from plugbus import EventBus, ExecutionMode
+
+    bus = EventBus()
+
+    async def ah(i):
+        await asyncio.sleep(0.02)
+        return i
+
+    def make(i):
+        async def handler(event, _i=i):
+            return await ah(_i)
+
+        return handler
+
+    for i in range(5):
+        bus.subscribe("e", make(i))
+    t0 = time.time()
+    results = bus.publish("e", parallel=ExecutionMode.ASYNC)
+    elapsed = time.time() - t0
+    assert sorted(results) == [0, 1, 2, 3, 4]
+    assert elapsed < 0.09
+
+
+def test_publish_async_handles_coroutine_handlers():
+    from plugbus import EventBus, ExecutionMode
+
+    bus = EventBus()
+
+    async def ah(event, value):
+        await asyncio.sleep(0.01)
+        return value * 2
+
+    bus.subscribe("e", ah)
+    assert bus.publish("e", 21, parallel=ExecutionMode.ASYNC) == [42]
+    assert bus.publish("e", 21, parallel=ExecutionMode.THREAD) == [42]
+
+
+def test_publish_fire_and_forget_returns_future():
+    import time
+    from concurrent.futures import Future
+
+    from concurrent.futures import Future
+
+    from plugbus import EventBus, ExecutionMode
+
+    bus = EventBus()
+    done = []
+    for i in range(3):
+        def handler(event, _i=i):
+            time.sleep(0.01)
+            done.append(_i)
+            return _i
+
+        bus.subscribe("e", handler)
+
+    handle = bus.publish("e", parallel=ExecutionMode.THREAD, block=False)
+    assert isinstance(handle, Future)
+    results = handle.result()
+    assert sorted(results) == [0, 1, 2]
+    assert sorted(done) == [0, 1, 2]
+
+    # async fire-and-forget also returns a handle
+    async def ah(event, i):
+        await asyncio.sleep(0.01)
+        return i
+
+    bus2 = EventBus()
+
+    def make(i):
+        async def handler(event, _i=i):
+            await asyncio.sleep(0.01)
+            return _i
+
+        return handler
+
+    for i in range(3):
+        bus2.subscribe("e", make(i))
+
+    h2 = bus2.publish("e", parallel=ExecutionMode.ASYNC, block=False)
+    assert sorted(h2.result()) == [0, 1, 2]
+
+
+def _run_async(coro_factory):
+    async def handler(*args, **kwargs):
+        return await coro_factory()
+
+    return handler
+
+
+def test_publish_fire_and_forget_sync_upgrades_to_thread():
+    from concurrent.futures import Future
+
+    from plugbus import EventBus, ExecutionMode
+
+    bus = EventBus()
+    bus.subscribe("e", lambda event: 1)
+    handle = bus.publish("e", parallel=ExecutionMode.SYNC, block=False)
+    # SYNC+block=False is treated as THREAD and returns a future handle
+    assert isinstance(handle, Future)
+    assert handle.result() == [1]
+
+
+def test_hook_parallel_returns_results_and_waits():
+    from plugbus import EventBus, PluginAPI, ExecutionMode
+
+    bus = EventBus()
+    api = PluginAPI(bus, plugin_name="p", plugin_version="1")
+    for i in range(5):
+        api.add_hook("h", (lambda i=i: (time.sleep(0.02), i)[1]))
+    t0 = time.time()
+    results = api.run_hook("h", parallel=ExecutionMode.THREAD)
+    elapsed = time.time() - t0
+    assert sorted(results) == [0, 1, 2, 3, 4]
+    assert elapsed < 0.09
+
+
+def test_hook_async_parallel():
+    from plugbus import EventBus, PluginAPI, ExecutionMode
+
+    bus = EventBus()
+    api = PluginAPI(bus, plugin_name="p", plugin_version="1")
+
+    for i in range(5):
+        async def hook(*args, _i=i, **kwargs):
+            await asyncio.sleep(0.02)
+            return _i
+
+        api.add_hook("h", hook)
+
+    t0 = time.time()
+    results = api.run_hook("h", parallel=ExecutionMode.ASYNC)
+    elapsed = time.time() - t0
+    assert sorted(results) == [0, 1, 2, 3, 4]
+    assert elapsed < 0.09
+
+
+def test_hook_parallel_across_plugins_manager(plugins):
+    import time
+
+    from plugbus import ExecutionMode
+
+    write_module(
+        plugins,
+        "hp1",
+        "import time\ndef plugin(api):\n"
+        "    for i in range(3):\n        api.add_hook('h', (lambda i=i: (time.sleep(0.02), i)[1]))\n",
+    )
+    write_module(
+        plugins,
+        "hp2",
+        "import time\ndef plugin(api):\n"
+        "    for i in range(3):\n        api.add_hook('h', (lambda i=i: (time.sleep(0.02), i)[1]))\n",
+    )
+    manager = make_manager(plugins)
+    manager.load("hp1")
+    manager.load("hp2")
+    t0 = time.time()
+    sequential = manager.run_hook("h")
+    seq_elapsed = time.time() - t0
+    t0 = time.time()
+    results = manager.run_hook("h", parallel=ExecutionMode.THREAD)
+    elapsed = time.time() - t0
+    # 2 plugins x 3 hooks each; order not guaranteed in parallel mode.
+    assert sorted(results) == [0, 0, 1, 1, 2, 2]
+    assert sorted(sequential) == [0, 0, 1, 1, 2, 2]
+    # Parallel across plugins should be faster than running all sequentially.
+    assert elapsed < seq_elapsed * 0.8
+    from plugbus import EventBus, PluginAPI
+
+    bus = EventBus()
+    api = PluginAPI(bus, plugin_name="p", plugin_version="1")
+    api.add_hook("h", lambda: 1)
+    api.add_hook("h", lambda: 2)
+    api.add_hook("h", lambda: 3)
+    assert api.run_hook("h") == [1, 2, 3]
