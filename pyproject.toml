@@ -45,3 +45,8 @@ include = [
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "examples"]
+# GUI (tkinter) demo tests skip automatically when no display is available;
+# see examples/test_demo.py. CI runs them under xvfb for real coverage.

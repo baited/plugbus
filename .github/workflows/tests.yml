@@ -1,0 +1,46 @@
+name: tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Install tkinter (xvfb runtime libs)
+        # tkinter is in the stdlib; xvfb provides a virtual display so the
+        # headless GUI demo tests (examples/test_demo.py) can run instead of skip.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libtk4.8
+
+      - name: Run test suite (with a virtual display for tkinter)
+        run: |
+          # xvfb-run provides a DISPLAY so the tkinter-based demo tests run
+          # (rather than skip). The suite also skips GUI tests gracefully when
+          # no display is available.
+          xvfb-run -a uv run pytest -q
+
+      - name: Run test suite without display (verify graceful skip)
+        # Sanity check: GUI demo tests skip, core tests still pass, when no
+        # DISPLAY is set. Ensures the skip path is exercised.
+        run: |
+          env -u DISPLAY uv run pytest examples/test_demo.py -q

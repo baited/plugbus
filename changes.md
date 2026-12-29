@@ -21,7 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     completion (no fire-and-forget); parallel modes exclude `None` results.
   - Async execution uses a dedicated background loop and supports both sync
     and async caller contexts.
-- Internal shared helper `run_callables_in_parallel` / `_safe_call`.
+- Internal shared helper `run_callables_in_parallel` / `_safe_call`
+- Added `examples/test_demo.py` (headless tests for the GUI demo) and
+  `[tool.pytest.ini_options]`. GUI tests skip automatically when no display is
+  available; CI (`.github/workflows/tests.yml`) runs them under `xvfb` and also
+  verifies the no-display skip path..
 
 ### Notes
 - Parallel modes intentionally do not guarantee order and do not protect

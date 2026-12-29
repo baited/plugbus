@@ -220,6 +220,20 @@ Loading is transactional per plugin: a failed load leaves the previous state int
 uv run pytest -q
 ```
 
+Covers the core library (`tests/`) and the GUI demo (`examples/test_demo.py`).
+The GUI tests drive `examples/demo.py` headlessly and **skip gracefully when no
+display is available** (e.g. a plain headless CI runner). For real coverage of
+the tkinter tests on Linux, run them under a virtual display, e.g.:
+
+```powershell
+# Ubuntu CI: install xvfb and run under it
+xvfb-run -a uv run pytest -q
+```
+
+There is a GitHub Actions workflow (`.github/workflows/tests.yml`) that runs the
+suite on Ubuntu with `xvfb` (so the GUI tests execute) and also runs the demo
+tests with `DISPLAY` unset to verify they skip cleanly.
+
 ## Demo
 
 Run the example GUI (tabbed text editor with plugin load/unload, a "Run plugin
