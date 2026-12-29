@@ -1,0 +1,1 @@
+wordcount plugin resource file.
