@@ -77,8 +77,8 @@ or just use the bus directly without any manager.
 
 ## Plugins and events
 
-Plugins get the bus via the manager (`manager.bus`) or the plugin API
-(`api.subscribe`, `api.publish`). The manager also publishes lifecycle events:
+Plugins get the plugin API(`api.subscribe`, `api.publish`). The manager also publishes 
+lifecycle events:
 
 - `plugin_loaded` — `plugin`, `version`, `api`
 - `plugin_unloaded` — `plugin`, `version`
