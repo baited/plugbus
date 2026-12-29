@@ -5,6 +5,7 @@ loading/unloading, versioned plugins, an event pub/sub bus, hooks, and a
 plugin-to-plugin function API.
 
 > Full documentation (usage + complete API reference) lives in [`docs/`](docs/README.md).
+> See [changes.md](changes.md) for the version history and an Unreleased section.
 
 > Note: At the time of release, this code is 100% AI generated.
 
