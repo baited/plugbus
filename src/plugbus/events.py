@@ -42,16 +42,17 @@ _default_bus_lock = threading.Lock()
 _async_loop: Any | None = None
 
 
-def set_bus(bus: EventBus | None) -> None:
+def set_bus(bus: EventBus | None) -> EventBus | None:
     """Set the process-wide default event bus (or ``None`` to clear it).
 
-    After this, :func:`get_bus` returns the given bus until it is changed or
-    cleared. Pass ``None`` to remove the default (subsequent :func:`get_bus`
-    returns ``None`` until a new bus is set or created).
+    Returns the bus that is now set (the argument, or ``None`` if cleared), so
+    ``bus = set_bus(EventBus())`` works. :func:`get_bus` returns the same object
+    until it is changed or cleared. Pass ``None`` to remove the default.
     """
     global _default_bus
     with _default_bus_lock:
         _default_bus = bus
+        return _default_bus
 
 
 def get_bus() -> EventBus | None:

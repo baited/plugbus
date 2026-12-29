@@ -60,16 +60,18 @@ _default_manager: PluginManager | None = None
 _default_manager_lock = threading.Lock()
 
 
-def set_manager(manager: PluginManager | None) -> None:
+def set_manager(manager: PluginManager | None) -> PluginManager | None:
     """Set the process-wide default plugin manager (or ``None`` to clear it).
 
-    After this, :func:`get_manager` returns the given manager until it is changed
-    or cleared. Pass ``None`` to remove the default (subsequent
-    :func:`get_manager` returns ``None`` until a new manager is set or created).
+    Returns the manager that is now set (the argument, or ``None`` if cleared),
+    so ``mgr = set_manager(PluginManager(...))`` works. :func:`get_manager`
+    returns the same object until it is changed or cleared. Pass ``None`` to
+    remove the default.
     """
     global _default_manager
     with _default_manager_lock:
         _default_manager = manager
+        return _default_manager
 
 
 def get_manager() -> PluginManager | None:

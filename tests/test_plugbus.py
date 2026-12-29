@@ -737,6 +737,34 @@ def test_typing_protocols_match_implementations():
     assert isinstance(EventBus(), typings.EventBusLike)
 
 
+def test_set_bus_returns_object_and_get_returns_it():
+    from plugbus import EventBus, get_bus, set_bus
+
+    bus = EventBus()
+    returned = set_bus(bus)
+    assert returned is bus
+    assert get_bus() is bus  # same object
+    # assignment form the user described
+    bus2 = set_bus(EventBus())
+    assert bus2 is not None and get_bus() is bus2
+    set_bus(None)
+    assert get_bus() is None
+
+
+def test_set_manager_returns_object_and_get_returns_it():
+    from plugbus import PluginManager, get_manager, set_manager
+
+    mgr = PluginManager()
+    returned = set_manager(mgr)
+    assert returned is mgr
+    assert get_manager() is mgr
+    # assignment form
+    mgr2 = set_manager(PluginManager())
+    assert mgr2 is not None and get_manager() is mgr2
+    set_manager(None)
+    assert get_manager() is None
+
+
 def test_default_bus_shared_with_manager():
     set_bus(None)
     bus = get_or_create_bus()

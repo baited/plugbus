@@ -239,8 +239,9 @@ string plus args rather than an `Event` instance.)
 
 ## Central bus accessors (`plugbus.events`, exported from `plugbus`)
 
-- `set_bus(bus: EventBus | None) -> None` — install (or clear with `None`) the
-  process-wide default bus.
+- `set_bus(bus: EventBus | None) -> EventBus | None` — install (or clear with
+  `None`) the process-wide default bus and **return it** (the argument, or
+  `None` if cleared), so `bus = set_bus(EventBus())` works.
 - `get_bus() -> EventBus | None` — return the default bus, or `None` if none has
   been set. Does **not** create a bus.
 - `get_or_create_bus() -> EventBus` — return the default bus, creating and
@@ -253,8 +254,10 @@ These are thread-safe and module-level (process-wide). See
 
 Mirror the bus accessors for the plugin manager:
 
-- `set_manager(manager: PluginManager | None) -> None` — install (or clear with
-  `None`) the process-wide default manager.
+- `set_manager(manager: PluginManager | None) -> PluginManager | None` — install
+  (or clear with `None`) the process-wide default manager and **return it** (the
+  argument, or `None` if cleared), so `mgr = set_manager(PluginManager(...))`
+  works.
 - `get_manager() -> PluginManager | None` — return the default manager, or
   `None` if none has been set. Does **not** create one.
 - `get_or_create_manager() -> PluginManager` — return the default manager,
