@@ -96,16 +96,25 @@ def get_or_create_manager() -> PluginManager:
 def _resolve_entry_point(module: Any, entry_point: str | None) -> Callable[..., Any]:
     """Resolve a ``module[:callable]`` entry point to a callable.
 
-    ``module`` is the already-imported plugin module. The callable may be a
-    dotted attribute or live in a submodule named by the entry point (e.g.
-    ``pkg:sub:plugin`` or ``pkg:sub`` meaning ``sub.plugin``). Defaults to
-    ``plugin`` (falling back to ``setup``).
+    ``module`` is the base plugin module. Forms:
+      * ``pkg``            -> ``pkg.plugin`` (or ``pkg.setup``)
+      * ``pkg:sub``        -> ``pkg.sub.plugin`` (or ``pkg.sub.setup``)
+      * ``pkg:sub:helper`` -> ``pkg.sub.helper``
+      * ``pkg:mod:attr``   -> ``pkg.mod.attr`` (dotted callables supported)
+
+    Submodules are imported on demand, so the target need not be imported yet.
     """
     if not entry_point:
-        entry_point = f"{module.__name__}:plugin"
-    module_name, _, attr = entry_point.partition(":")
-    if not attr:
-        attr = "plugin"
+        entry_point = f"{getattr(module, '__name__', '')}:plugin"
+    segments = entry_point.split(":")
+    if len(segments) == 1:
+        module_name, attr = segments[0], "plugin"
+    elif len(segments) == 2:
+        module_name, attr = segments
+    else:
+        # Last segment is the callable; the rest is the module path.
+        attr = segments[-1]
+        module_name = ".".join(segments[:-1])
 
     def _walk(root: Any, path: str) -> Any:
         obj: Any = root
@@ -116,26 +125,27 @@ def _resolve_entry_point(module: Any, entry_point: str | None) -> Callable[..., 
         return obj
 
     base_name = getattr(module, "__name__", None)
-    if module_name != base_name:
-        # The entry point names a different module (e.g. a submodule); import it.
-        module = importlib.import_module(module_name)
-        base_name = module_name
+    if module_name == base_name:
+        root = module
+    else:
+        # Import the named module (which may be a submodule of the base package).
+        root = importlib.import_module(module_name)
 
-    func = _walk(module, attr)
-    if func is None and "." not in attr:
-        # ``attr`` is a submodule that hasn't been imported yet (e.g.
-        # entry_point = pkg:sub): use that submodule's default entry point.
+    func = _walk(root, attr)
+    if callable(func):
+        return func
+    if "." not in attr and not callable(func):
+        # ``pkg:sub`` (or a dotted module path) naming a submodule: use that
+        # submodule's default entry point, whether or not it's imported.
         try:
-            submodule = importlib.import_module(f"{base_name}.{attr}")
+            submodule = importlib.import_module(f"{root.__name__}.{attr}")
         except ImportError:
-            pass
-        else:
-            func = _walk(submodule, "plugin")
-            if func is None:
-                func = getattr(submodule, "setup", None)
+            submodule = None
+        if submodule is not None:
+            func = _walk(submodule, "plugin") or getattr(submodule, "setup", None)
     if func is None and attr == "plugin":
-        # Conventional fallback to ``setup(api)``.
-        func = getattr(module, "setup", None)
+        # Conventional ``setup(api)`` fallback on the resolved module.
+        func = getattr(root, "setup", None)
     if not callable(func):
         raise AttributeError(f"{entry_point!r} resolved to no callable")
     return func
@@ -503,7 +513,7 @@ class PluginManager:
                 manager=self,
                 plugin_module=module,
             )
-# Honor the callable named by entry_point (module:callable,
+            # Honor the callable named by entry_point (module:callable,
             # defaulting to plugin/setup), not just the module.
             entry = _resolve_entry_point(module, info.entry_point)
             entry(api)

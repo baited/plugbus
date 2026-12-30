@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   point such as `entry_point = pkg:setup` or a submodule (`pkg:sub`) now
   resolves and invokes the declared callable. Submodule entry points also
   import correctly when the package isn't imported yet.
+- Submodule entry points were still incomplete: `pkg:sub` failed when the
+  submodule was already imported, and `pkg:sub:plugin` did not resolve. Entry
+  points are now parsed by module/callable segments and submodules are
+  resolved (and imported on demand) from the base package regardless of
+  import state.
 - `PluginManager.run_hook` in parallel modes (`THREAD`/`ASYNC`) invoked every
   plugin's hook twice: it ran each plugin's hooks and then re-ran the flattened
   hooks. It now collects hooks with `get_hooks` and runs each exactly once.

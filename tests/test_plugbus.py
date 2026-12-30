@@ -1461,7 +1461,63 @@ def test_run_hook_entry_point_submodule(plugins):
         "    api.add_hook('h', lambda: 'pkg-sub')\n",
         encoding="utf-8",
     )
-    write_plugin(plugins, "pkgsub_plugin", "1.0.0", entry="pkgsub.impl")
+    write_plugin(plugins, "pkgsub_plugin", "1.0.0", entry="pkgsub:impl")
+    # Pre-import the submodule so the already-imported path is exercised.
+    import sys
+
+    sys.path.insert(0, str(plugins))
+    try:
+        import pkgsub.impl  # noqa: F401
+    finally:
+        sys.path.remove(str(plugins))
     manager = make_manager(plugins)
     manager.load("pkgsub_plugin")
     assert manager.run_hook("h") == ["pkg-sub"]
+
+
+def test_run_hook_entry_point_submodule_dotted(plugins):
+    # entry_point may name the submodule explicitly (pkg:sub:plugin).
+    (plugins / "pkgsub2").mkdir(parents=True, exist_ok=True)
+    (plugins / "pkgsub2" / "__init__.py").write_text(
+        "def plugin(api):\n"
+        "    api.add_hook('h', lambda: 'pkg2-default')\n",
+        encoding="utf-8",
+    )
+    (plugins / "pkgsub2" / "impl.py").write_text(
+        "def plugin(api):\n"
+        "    api.add_hook('h', lambda: 'pkg2-sub')\n",
+        encoding="utf-8",
+    )
+    write_plugin(plugins, "pkgsub2_plugin", "1.0.0", entry="pkgsub2:impl:plugin")
+    manager = make_manager(plugins)
+    manager.load("pkgsub2_plugin")
+    assert manager.run_hook("h") == ["pkg2-sub"]
+
+
+def test_run_hook_entry_point_submodule_preimported(plugins):
+    # ``pkg:sub`` must work even when the submodule was already imported
+    # (e.g. by another plugin or an earlier load in the same process).
+    (plugins / "pkgsub3").mkdir(parents=True, exist_ok=True)
+    (plugins / "pkgsub3" / "__init__.py").write_text(
+        "def plugin(api):\n"
+        "    api.add_hook('h', lambda: 'pkg3-default')\n",
+        encoding="utf-8",
+    )
+    (plugins / "pkgsub3" / "impl.py").write_text(
+        "def plugin(api):\n"
+        "    api.add_hook('h', lambda: 'pkg3-sub')\n",
+        encoding="utf-8",
+    )
+    # Pre-import the submodule so ``getattr(pkg, 'impl')`` is already bound.
+    import sys
+
+    sys.path.insert(0, str(plugins))
+    try:
+        import pkgsub3.impl  # noqa: F401
+    finally:
+        sys.path.remove(str(plugins))
+
+    write_plugin(plugins, "pkgsub3_plugin", "1.0.0", entry="pkgsub3:impl")
+    manager = make_manager(plugins)
+    manager.load("pkgsub3_plugin")
+    assert manager.run_hook("h") == ["pkg3-sub"]
