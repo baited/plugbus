@@ -93,19 +93,51 @@ def get_or_create_manager() -> PluginManager:
         return _default_manager
 
 
-def _resolve_entry_point(entry_point: str) -> Callable[..., Any]:
-    """Resolve ``module[:attr]`` to a callable (default attr ``plugin``)."""
+def _resolve_entry_point(module: Any, entry_point: str | None) -> Callable[..., Any]:
+    """Resolve a ``module[:callable]`` entry point to a callable.
+
+    ``module`` is the already-imported plugin module. The callable may be a
+    dotted attribute or live in a submodule named by the entry point (e.g.
+    ``pkg:sub:plugin`` or ``pkg:sub`` meaning ``sub.plugin``). Defaults to
+    ``plugin`` (falling back to ``setup``).
+    """
+    if not entry_point:
+        entry_point = f"{module.__name__}:plugin"
     module_name, _, attr = entry_point.partition(":")
-    module = importlib.import_module(module_name)
     if not attr:
         attr = "plugin"
-    func = getattr(module, attr, None)
-    if func is None:
-        # Fall back to a ``setup(api)`` convention.
-        setup = getattr(module, "setup", None)
-        if setup is not None:
-            return setup
-        raise AttributeError(f"{module_name!r} has no attribute {attr!r}")
+
+    def _walk(root: Any, path: str) -> Any:
+        obj: Any = root
+        for part in path.split("."):
+            obj = getattr(obj, part, None)
+            if obj is None:
+                return None
+        return obj
+
+    base_name = getattr(module, "__name__", None)
+    if module_name != base_name:
+        # The entry point names a different module (e.g. a submodule); import it.
+        module = importlib.import_module(module_name)
+        base_name = module_name
+
+    func = _walk(module, attr)
+    if func is None and "." not in attr:
+        # ``attr`` is a submodule that hasn't been imported yet (e.g.
+        # entry_point = pkg:sub): use that submodule's default entry point.
+        try:
+            submodule = importlib.import_module(f"{base_name}.{attr}")
+        except ImportError:
+            pass
+        else:
+            func = _walk(submodule, "plugin")
+            if func is None:
+                func = getattr(submodule, "setup", None)
+    if func is None and attr == "plugin":
+        # Conventional fallback to ``setup(api)``.
+        func = getattr(module, "setup", None)
+    if not callable(func):
+        raise AttributeError(f"{entry_point!r} resolved to no callable")
     return func
 
 
@@ -471,12 +503,10 @@ class PluginManager:
                 manager=self,
                 plugin_module=module,
             )
-            setup = getattr(module, "plugin", None)
-            if setup is None:
-                setup = getattr(module, "setup", None)
-            if setup is None:
-                raise PluginLoadError(f"Plugin {info.name} has no 'plugin'/'setup' entry point")
-            setup(api)
+# Honor the callable named by entry_point (module:callable,
+            # defaulting to plugin/setup), not just the module.
+            entry = _resolve_entry_point(module, info.entry_point)
+            entry(api)
             loaded = LoadedPlugin(info=info, module=module, api=api)
             self._loaded[info.name] = loaded
             self.bus.publish(PLUGIN_LOADED, plugin=info.name, version=info.version, api=api)
@@ -503,24 +533,31 @@ class PluginManager:
 
     @staticmethod
     def _import_plugin(info: PluginInfo) -> Any:
+        source = Path(info.source or "")
+        # Make the plugin's own directory importable first so submodule entry
+        # points (e.g. ``pkg.sub``) can be resolved.
+        if source and str(source) not in sys.path:
+            sys.path.insert(0, str(source))
         if info.entry_point:
-            entry = info.entry_point
-            module_name = entry.split(":")[0]
-            spec = importlib.util.find_spec(module_name)
+            module_name = info.entry_point.split(":")[0]
+            try:
+                spec = importlib.util.find_spec(module_name)
+            except (ImportError, ValueError, AttributeError):
+                # A submodule whose parent package isn't importable yet.
+                spec = None
             if spec is None:
                 # The ini may live next to the module but not be importable by name.
-                source = Path(info.source or "")
                 if source and str(source) not in sys.path:
                     sys.path.insert(0, str(source))
-                spec = importlib.util.find_spec(module_name)
+                try:
+                    spec = importlib.util.find_spec(module_name)
+                except (ImportError, ValueError, AttributeError):
+                    spec = None
             if spec is None:
                 raise ImportError(f"Cannot import plugin module {module_name!r} (from {info.entry_point})")
             return importlib.import_module(module_name)
         # Fall back to the source directory (directory or package name).
-        source = Path(info.source or "")
         module_name = info.name
-        if source and str(source) not in sys.path:
-            sys.path.insert(0, str(source))
         spec = importlib.util.find_spec(module_name)
         if spec is None:
             # Try the parent of the ini file as a package-less location.

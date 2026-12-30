@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `PluginManager` ignored the callable part of a plugin's `entry_point` and
+  always invoked the module's `plugin` (or `setup`) function. A custom entry
+  point such as `entry_point = pkg:setup` or a submodule (`pkg:sub`) now
+  resolves and invokes the declared callable. Submodule entry points also
+  import correctly when the package isn't imported yet.
 - `PluginManager.run_hook` in parallel modes (`THREAD`/`ASYNC`) invoked every
   plugin's hook twice: it ran each plugin's hooks and then re-ran the flattened
   hooks. It now collects hooks with `get_hooks` and runs each exactly once.

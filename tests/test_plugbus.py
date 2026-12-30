@@ -1429,3 +1429,39 @@ def test_manager_run_hook_parallel_invokes_each_hook_once(plugins):
     manager.load("h_once")
     results = manager.run_hook("h", parallel=ExecutionMode.THREAD)
     assert results == [1]
+
+
+def test_run_hook_entry_point_custom_callable(plugins):
+    # entry_point may name a non-default callable, not just ``plugin``.
+    write_module(
+        plugins,
+        "custom",
+        "def plugin(api):\n"
+        "    api.add_hook('h', lambda: 'default')\n"
+        "def setup(api):\n"
+        "    api.add_hook('h', lambda: 'custom-setup')\n",
+    )
+    write_plugin(plugins, "custom_plugin", "1.0.0", entry="custom:setup")
+    manager = make_manager(plugins)
+    manager.load("custom_plugin")
+    assert manager.run_hook("h") == ["custom-setup"]
+
+
+def test_run_hook_entry_point_submodule(plugins):
+    # entry_point may point at a submodule (pkg:sub -> sub.plugin).
+    # entry_point may point at a submodule (pkg.sub -> pkg.sub.plugin).
+    (plugins / "pkgsub").mkdir(parents=True, exist_ok=True)
+    (plugins / "pkgsub" / "__init__.py").write_text(
+        "def plugin(api):\n"
+        "    api.add_hook('h', lambda: 'pkg-default')\n",
+        encoding="utf-8",
+    )
+    (plugins / "pkgsub" / "impl.py").write_text(
+        "def plugin(api):\n"
+        "    api.add_hook('h', lambda: 'pkg-sub')\n",
+        encoding="utf-8",
+    )
+    write_plugin(plugins, "pkgsub_plugin", "1.0.0", entry="pkgsub.impl")
+    manager = make_manager(plugins)
+    manager.load("pkgsub_plugin")
+    assert manager.run_hook("h") == ["pkg-sub"]
